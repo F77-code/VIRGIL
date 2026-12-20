@@ -71,7 +71,6 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     tag = f'VIRGIL-{version}-Win64'
     write_zip(args.output/(tag+'-RU.zip'), {
-        'START-HERE.pdf': (ROOT/'docs/Guide-RU.pdf').read_bytes(),
         'START-HERE.txt': guide.replace('\n','\r\n').encode('utf-8-sig'),
         **common,
     })
