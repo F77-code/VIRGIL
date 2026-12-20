@@ -1,0 +1,7 @@
+#!/bin/bash
+set -eu
+llvm/bin/llvm-ar rcs libcomsuppw.a
+for n in 1 2; do
+  echo "$n 24 \"$VIRGIL_SRC/tools/windows.manifest\"" >"gui$n.rc"
+  llvm/bin/x86_64-w64-mingw32-windres "gui$n.rc" -o "gui$n.o"
+done

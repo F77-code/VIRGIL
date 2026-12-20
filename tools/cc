@@ -1,0 +1,24 @@
+#!/bin/bash
+set -eu
+src="${VIRGIL_SRC:?Set VIRGIL_SRC to the repository root}"
+modules="$PWD/JUCE-8.0.12/modules"
+target=${1:?Specify a JUCE module, client or source file}
+name=$(basename "$target")
+compiler=("$PWD/llvm/bin/x86_64-w64-mingw32-clang++" -std=c++20)
+case "$target" in
+  */*) file=$target ;;
+  client) file=$modules/juce_audio_plugin_client/juce_audio_plugin_client_VST3.cpp ;;
+  *_Sheenbidi)
+    file=$modules/juce_graphics/juce_graphics_Sheenbidi.c
+    compiler=("$PWD/llvm/bin/x86_64-w64-mingw32-clang") ;;
+  *_Harfbuzz|*_CompilationTime|*_ara) file=$modules/${target%_*}/$target.cpp ;;
+  *) file=$modules/$target/$target.cpp ;;
+esac
+version=$(awk '/^project\(Virgil VERSION / {print $3}' "$src/CMakeLists.txt")
+[[ $version =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || exit 2
+code=$(( (BASH_REMATCH[1] << 16) | (BASH_REMATCH[2] << 8) | BASH_REMATCH[3] ))
+"${compiler[@]}" -w -O1 -fms-extensions -ffunction-sections -fdata-sections \
+  "-DJucePlugin_VersionString=\"$version\"" "-DJucePlugin_VersionCode=$code" \
+  -I"$src/source" -I"$modules" -I"$modules/juce_audio_processors_headless/format_types/VST3_SDK" \
+  -I"$PWD/ara22" -include "$src/tools/cross.h" -c "$file" -o "obj/$name.o" \
+  >"obj/$name.log" 2>&1 || { head -30 "obj/$name.log"; exit 1; }

@@ -1,0 +1,3 @@
+#!/bin/bash
+set -e
+llvm/bin/x86_64-w64-mingw32-clang++ -L. -static -Wl,--gc-sections -Wl,--no-insert-timestamp "$@" -ladvapi32 -lcomdlg32 -lgdi32 -limm32 -luser32 -lwinmm -lwininet -lws2_32 -lshlwapi -lole32 -loleaut32 -lshell32 -luuid -lversion -lwinspool -ldwrite -ld2d1 -ld3d11 -ldxgi -ldxguid -ldcomp -luiautomationcore -ldwmapi -lshcore -lcomctl32 -lwindowscodecs -lsetupapi -lrpcrt4 -lbcrypt -lcrypt32 -liphlpapi -lwinhttp -lpropsys -lusp10 -luserenv -lsapi

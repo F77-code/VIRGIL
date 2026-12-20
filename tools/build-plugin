@@ -1,0 +1,6 @@
+#!/bin/bash
+set -e
+"$VIRGIL_SRC/tools/cc" "$VIRGIL_SRC/source/Plugin.cpp"
+"$VIRGIL_SRC/tools/link" -shared -Wl,-Map,VIRGIL.map gui2.o obj/{juce_*,client,Plugin.cpp}.o -o VIRGIL.vst3
+llvm/bin/llvm-strip VIRGIL.vst3
+llvm/bin/llvm-readobj --coff-exports --coff-imports VIRGIL.vst3 | grep -E 'Name:|^Format:'|head -65
