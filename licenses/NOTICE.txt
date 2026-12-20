@@ -1,0 +1,8 @@
+VIRGIL
+Third-party notices
+
+This software is based in part on the work of the Independent JPEG Group.
+The project uses JUCE 8.0.12, Celemony ARA SDK 2.2.0 and Steinberg VST3 SDK.
+The experimental Windows x64 build uses LLVM-MinGW.
+Third-party notices apply to their respective components.
+FL Studio, Vovious and Melodyne are not included.
