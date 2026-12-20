@@ -1,13 +1,13 @@
-VIRGIL 0.4.1    /    WINDOWS 11    /    VST3 x64    /    FL STUDIO 2026
+VIRGIL 0.4.1    /    VST3    /    ARA2    /    FL STUDIO 2026
 Тестовая сборка. Сначала работай на копии проекта.
 
 КАК ОТКРЫТЬ ВОКАЛ В VIRGIL
 Открой вокал в Vovious или Melodyne через ARA без записи в реальном времени.
-Перед запуском установи и активируй хотя бы один редактор VST3 x64 с поддержкой ARA2. FL Studio, Vovious и Melodyne в архив не входят. Проверяй на копии проекта.
+Перед запуском установи и активируй хотя бы один редактор VST3 с поддержкой ARA2. FL Studio, Vovious и Melodyne в архив не входят. Проверяй на копии проекта.
 
 01  Установи эффект
-Закрой FL Studio. Распакуй ZIP и скопируй только VIRGIL.vst3 в папку
-C:\Program Files\Common Files\VST3
+Закрой FL Studio. Распакуй ZIP и помести VIRGIL.vst3 в папку плагинов VST3.
+Доступные сборки и путь установки — https://github.com/F77-code/VIRGIL/releases
 Открой FL Studio и выбери Options > Manage plugins > Find installed plugins. После сканирования найди VIRGIL в списке эффектов.
 
 02  Загрузи файл
