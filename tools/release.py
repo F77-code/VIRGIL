@@ -58,7 +58,15 @@ def main():
     }
     for name in ('JUCE-LICENSE.md','VST3-LICENSE.txt','ARA-LICENSE.txt','ARA-NOTICE.txt','NOTICE.txt'):
         notices[name] = ROOT/'licenses'/name
-    common = {'VIRGIL.vst3': plugin}
+    common = {
+        'VIRGIL.vst3': plugin,
+        'LICENSE': (ROOT/'LICENSE').read_bytes(),
+        'SOURCE.txt': (
+            f'VIRGIL {version} - AGPL-3.0-only\r\n'
+            f'https://github.com/F77-code/VIRGIL/releases/download/v{version}/'
+            f'VIRGIL-{version}-Source.zip\r\n'
+        ).encode('ascii'),
+    }
     common.update({'Licenses/'+k: v.read_bytes() for k, v in notices.items()})
     args.output.mkdir(parents=True, exist_ok=True)
     tag = f'VIRGIL-{version}-Win64'

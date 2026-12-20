@@ -1,4 +1,14 @@
 VIRGIL
+Copyright (C) 2026 F77-code
+SPDX-License-Identifier: AGPL-3.0-only
+
+VIRGIL is free software licensed under version 3 of the GNU Affero General
+Public License. It comes without any warranty, including the implied
+warranties of merchantability and fitness for a particular purpose.
+See LICENSE for the complete terms. Corresponding source for each binary
+release is available in the matching Source.zip at
+https://github.com/F77-code/VIRGIL/releases
+
 Third-party notices
 
 This software is based in part on the work of the Independent JPEG Group.

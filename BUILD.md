@@ -44,6 +44,22 @@ python3 tools/release.py "$PWD/build-cross" "$PWD/dist"
 
 Версия 0.4.1 собрана с чистого каталога объектных файлов и уже загруженными зависимостями. Повторное скачивание и новый цикл подготовки SDK с нуля не проверялись. На Mac подготавливаются Windows-файлы. Программы и аудиотесты запускаются в Windows.
 
+### Исходники из GitHub Releases
+
+В разделе [Releases](https://github.com/F77-code/VIRGIL/releases) скачай `VIRGIL-0.4.1-Source.zip`. В нём есть код проекта, скрипты, модули JUCE для этой сборки и исходники ARA API и ARA Library. Стандартные архивы GitHub **Source code** содержат только файлы репозитория.
+
+Для кросс-сборки из распакованного комплекта на macOS с Apple Silicon открой корень архива. Каталог `build-cross` уже содержит модули JUCE с тремя исправлениями для MinGW и каталоги ARA. Список изменений приведён в `build-cross/JUCE-8.0.12/VIRGIL-CHANGES.txt`. Команды ниже добавляют компилятор и запускают сборку.
+
+```bash
+curl -L --fail https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-macos-universal.tar.xz -o build-cross/llvm.tar.xz
+echo 'b4351e7d29b9b0a706802a29e9006b0c617e06608d8d781d521d463c783bf46c  build-cross/llvm.tar.xz' | shasum -c - -a 256 &&
+  mkdir -p build-cross/llvm &&
+  tar xf build-cross/llvm.tar.xz -C build-cross/llvm --strip-components=1 &&
+  bash tools/cross-build.sh "$PWD/build-cross"
+```
+
+Для варианта MSVC скачай полные зависимости по инструкции в начале страницы.
+
 ### Результаты сборки
 
 - `build-cross/package/` содержит модуль и диагностику для локального запуска в Windows.
@@ -55,4 +71,4 @@ python3 tools/release.py "$PWD/build-cross" "$PWD/dist"
 
 ## Локальный репозиторий
 
-Основная ветка — `main`. Исходники зависимостей, записи, проекты DAW, двоичные сборки и отчёты об ошибках не хранятся в Git. Перед внешней публикацией выбери лицензию собственного кода и проверь условия JUCE и остальных SDK. Материалы в [licenses/](licenses/) относятся к зависимостям.
+Основная ветка — `main`. Исходники зависимостей, записи, проекты DAW, двоичные сборки и отчёты об ошибках не хранятся в Git. VIRGIL распространяется по [AGPL-3.0-only](LICENSE). При выпуске новой версии приложи соответствующие исходники, инструкции сборки и уведомления о лицензиях зависимостей.
