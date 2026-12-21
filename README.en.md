@@ -1,0 +1,49 @@
+# VIRGIL
+
+[Русский](README.md) | **English**
+
+**VIRGIL** is a VST3 plug-in for tuning vocals in **FL Studio**. Open a vocal clip in **Vovious** or **Melodyne** directly from your project, adjust the notes, and hear your edits with the backing track.
+
+ARA2 sends the audio file straight to the editor, so you can skip recording the vocal in real time. Save your edits in the project or drag the finished WAV back into the Playlist.
+
+**[Download VIRGIL from GitHub Releases](https://github.com/F77-code/VIRGIL/releases)**
+
+## Installation
+
+You’ll need **Windows 11**, **FL Studio 2026**, and an ARA2-compatible version of **Vovious** or **Melodyne**. Use the x64 versions. Install and activate your editor separately.
+
+1. Launch FL Studio at least once. Save your project and close FL Studio.
+2. Under **Assets** on the release page, download the file ending in `-Setup.exe`. Run it and click **Install** or **Update**.
+3. Open FL Studio. If VIRGIL is missing from the effects list, choose **Add → Refresh plugin list (fast scan)**.
+
+### One-time Auto FL setup
+
+The installer adds **VIRGIL** to the audio clip’s context menu and enables **Auto FL** for your Windows account. Once you see **VIRGIL is ready**, the settings apply to all your projects.
+
+## Open a clip from the right-click menu
+
+1. Stop playback and double-click the clip in the Playlist. If the vocal needs its own Mixer track, right-click the **Track** field and choose **Assign to free mixer track**.
+2. Open the Mixer (**F9**) and insert **VIRGIL** in the first effect slot on the **vocal track**. Choose **Vovious** or **Melodyne**.
+3. Return to the **Audio Clip** window, right-click the waveform at the bottom, and choose **VIRGIL** under **Tools**. The editor opens automatically.
+4. Wait for the analysis to finish, then edit the notes. Click **Show editor** to reopen the editor.
+
+FL Studio sends the entire source file. To edit just a trimmed phrase, choose **Make unique as sample** first. To load a file from disk, click **Open WAV**.
+
+> In **Edit** mode, VIRGIL replaces the entire signal on its Mixer track for the duration of the phrase. Placing it on the **Master** will mute the backing track during that phrase.
+
+## Hear the vocal with the backing track
+
+1. Stop playback, switch to **SONG** mode, and place the Playlist cursor at the start of the phrase.
+2. In VIRGIL, click **At cursor**, then **Edit**. Click **Original** to compare your edits with the original vocal.
+3. Start playback in FL Studio. With **Vovious**, you can play, stop, and seek from either window. If playback doesn’t sync automatically, click **Link FL** in VIRGIL.
+
+Controlling FL Studio from Vovious requires Windows MIDI Services with loopback support. To hear the vocal alone, stop playback in FL Studio and click **Play solo** in VIRGIL.
+
+## Save your work
+
+- **Save in the project** — Click **Save edits**, wait for **Edits captured**, then save the FLP. Keep the source file in place. Click **Connect** when you reopen the project.
+- **Export a WAV** — Stop playback in FL Studio, choose your project folder under **Render folder**, and click **Render WAV**. Use **Drag to Playlist** to drop the WAV onto an empty track, mute the original clip, and turn off **Edit**.
+
+The installer includes a detailed guide in Russian at `C:\Program Files\VIRGIL\Guide-RU.txt`.
+
+The source code is licensed under `AGPL-3.0-only`.
