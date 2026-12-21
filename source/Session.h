@@ -2,7 +2,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <ARA_Library/Dispatch/ARAHostDispatch.h>
-#include "Timeline.h"
+#include "Playback.h"
 #include "EditorDiscovery.h"
 
 namespace virgil {
@@ -124,10 +124,26 @@ struct Clock final : AudioPlayHead {
     PositionInfo info;
     Optional<PositionInfo> getPosition() const override{return info;}
 };
+struct PlaybackRequests final : Host::PlaybackControllerInterface {
+    LocalTransport& transport;
+    explicit PlaybackRequests(LocalTransport& t):transport(t){}
+    void requestStartPlayback() noexcept override {
+        if(!transport.link.start())transport.start();
+    }
+    void requestStopPlayback() noexcept override {
+        if(transport.requested()||!transport.link.halt())transport.stop();
+    }
+    void requestSetPlaybackPosition(ARATimePosition t) noexcept override {
+        if(transport.requested()||!transport.link.seek(t))transport.seek(t);
+    }
+    void requestSetCycleRange(ARATimePosition t, ARATimeDuration d) noexcept override { transport.setCycle(t,d); }
+    void requestEnableCycle(bool enable) noexcept override { transport.enableCycle(enable); }
+};
 struct Session {
     VST3PluginFormat format;
     std::shared_ptr<Clip> clip;
     Clock clock;
+    LocalTransport transport;
     // The component owns JUCE's DLL handle. Destroy the ARA document and
     // release its factory while that component still holds the module open.
     std::unique_ptr<AudioPluginInstance> instance;
@@ -190,7 +206,8 @@ struct Session {
         auto changes=std::make_unique<Updates>();
         updates=changes.get();
         document=ARAHostDocumentController::create(std::move(*slot),docName,std::make_unique<Access>(),
-            std::make_unique<Archive>(archiveId),std::make_unique<Tempo>(bpm),std::move(changes));
+            std::make_unique<Archive>(archiveId),std::make_unique<Tempo>(bpm),std::move(changes),
+            std::make_unique<PlaybackRequests>(transport));
         if(!document)return "Could not create ARA document";
         const auto roles=kARAPlaybackRendererRole|kARAEditorRendererRole|kARAEditorViewRole;
         auto binding=document->bindDocumentToPluginInstance(*instance,roles,roles);
@@ -231,6 +248,7 @@ struct Session {
         return {};
     }
     void prepareRenderer(double hz){
+        transport.cancel();
         if(prepared)instance->releaseResources();
         renderRate=hz;
         renderFrames=outputFrames(clip->pcm.getNumSamples(),clip->rate,hz);
@@ -238,9 +256,9 @@ struct Session {
         instance->prepareToPlay(hz,block);
         prepared=true;
     }
-    void process(int64_t start,int n) {
+    void process(int64_t start,int n,bool playing=true) {
         const double seconds=double(start)/renderRate;
-        clock.info.setIsPlaying(true);
+        clock.info.setIsPlaying(playing);
         clock.info.setTimeInSamples(start);
         clock.info.setTimeInSeconds(seconds);
         clock.info.setPpqPosition(seconds*bpm/60.);

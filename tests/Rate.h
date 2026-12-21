@@ -1,7 +1,7 @@
 #pragma once
 // Only synthetic impulses go through the renderer. No DAW, audio device,
 // playback of user material, or file export is needed for this test.
-static int rateCase(int sourceHz,int hostHz,int channels){
+static int rateCase(int sourceHz,int hostHz,int channels, Tool tool){
     const int frames=int(std::llround(3.923*sourceHz));
     auto clip=std::make_shared<Clip>();
     clip->rate=sourceHz;
@@ -10,9 +10,9 @@ static int rateCase(int sourceHz,int hostHz,int channels){
     clip->file=File::getSpecialLocation(File::tempDirectory).getChildFile("RateMarker.wav");
     for(int ch=0;ch<channels;++ch)clip->pcm.setSample(ch,sourceHz,0.5f);
     printf("TEST %d -> %d Hz, %d ch\n",sourceHz,hostHz,channels);
-    const auto path=findModule(Tool::vovious);
+    const auto path=findModule(tool);
     Session s;
-    auto err=s.open(path,clip,130,nullptr,{},nullptr,Tool::vovious,{},hostHz);
+    auto err=s.open(path,clip,130,nullptr,{},nullptr,tool,{},hostHz);
     if(err.isNotEmpty())return fail(err);
     auto& dc=s.document->getDocumentController();
     for(int i=0;i<350;++i){
@@ -61,8 +61,8 @@ static int rateBoundaries(){
     puts("PASS  anchors + 45 rate boundaries + state");
     return 0;
 }
-static int checkRates(){
-    int failures=rateCase(48000,44100,2);
-    failures+=rateCase(44100,48000,1);
+static int checkRates(Tool tool){
+    int failures=rateCase(48000,44100,2,tool);
+    failures+=rateCase(44100,48000,1,tool);
     return failures;
 }

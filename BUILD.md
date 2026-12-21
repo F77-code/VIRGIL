@@ -1,11 +1,15 @@
 # Сборка VIRGIL
 
-Этот документ описывает сборку версии [0.4.1](https://github.com/F77-code/VIRGIL/releases/tag/v0.4.1). Результат — `VIRGIL.vst3`. Диагностика — `VIRGIL-Check.exe`. Сборка не копирует плагин в системную папку.
+Этот документ описывает сборку 0.9.0 для Windows x64. Результат — `VIRGIL.vst3`, программа для меню и настройки FL `VIRGIL.exe` и диагностика `VIRGIL-Check.exe`. Автономный установщик собирается при упаковке с LLVM-MinGW. Сборка не копирует плагин в системную папку.
+
+`tools/midi.rc` встраивает `scripts/VIRGIL/device_VIRGIL.py` как ресурс RCDATA 101 и `tools/Import.manifest` как [манифест приложения](https://learn.microsoft.com/en-us/windows/win32/sbscs/application-manifests) с поддержкой Windows 11 и уровнем asInvoker. При изменении ресурсов пересобери VirgilImport или повтори `tools/build-check` для кросс-сборки. Перед упаковкой сверяем оба ресурса с исходниками. В архив входит также отдельная копия скрипта для ручной установки.
+
+Для двустороннего транспорта используются системные WinMM и COM. Для автоматического создания портов во время работы требуются Windows MIDI Services с Loopback. Дополнительный SDK в сборку не входит. В оба архива кладём `scripts/VIRGIL/device_VIRGIL.py` из того же дерева исходников. В диагностический добавляем `tests/controller_test.py`. Включи их в проверку SHA-256.
 
 | Компонент | Версия |
 | --- | --- |
 | C++ | C++20 |
-| JUCE | [8.0.12](https://github.com/juce-framework/JUCE/tree/8.0.12) с VST3 SDK в составе JUCE |
+| JUCE | [8.0.12](https://github.com/juce-framework/JUCE/tree/8.0.12) с VST3 SDK 3.8.0 в составе JUCE |
 | ARA SDK | [releases/2.2.0](https://github.com/Celemony/ARA_SDK/tree/releases/2.2.0), коммит `e723ce48a917b1ce2d7851c78e468f36b51ea151` |
 | Сборка с MSVC | Visual Studio 2022 с Desktop development with C++, Windows SDK, Git, CMake 3.24 или новее |
 | Экспериментальная кросс-сборка | [LLVM-MinGW 20261215](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261215), UCRT |
@@ -23,7 +27,7 @@ cmake --build build --config Release --target VirgilCheck
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-Цель `VirgilCheck` собирает и `Virgil_VST3`. Если нужны только файлы плагина, собери `Virgil_VST3`. В Visual Studio результат VST3 может представлять собой каталог. При установке копируй пакет полностью. Для отладки используй конфигурацию Debug с PDB. Проверь архитектуру самой DLL через `dumpbin /headers`. Для команды выше ожидается код машины `8664`.
+Цель `VirgilCheck` также собирает `Virgil_VST3` и `VirgilImport`. Для сборки без тестов выбери эти две цели. В Visual Studio результат VST3 может представлять собой каталог. При установке копируй пакет полностью. Для отладки используй конфигурацию Debug с PDB. Проверь архитектуру DLL и EXE через `dumpbin /headers`. Для команды выше ожидается код машины `8664`.
 
 Внешние редакторы не нужны для базовых проверок. Включай их отдельно флагами из [TESTING.md](TESTING.md).
 
@@ -39,14 +43,16 @@ bash tools/prepare-cross.sh "$PWD/build-cross"
 
 ```bash
 bash tools/cross-build.sh "$PWD/build-cross"
-python3 tools/release.py "$PWD/build-cross" "$PWD/dist"
+python3 tools/release.py "$PWD/build-cross" "$PWD/dist" --setup
 ```
 
-Версия 0.4.1 собрана с чистого каталога объектных файлов и уже загруженными зависимостями. Повторное скачивание и новый цикл подготовки SDK с нуля не проверялись. На Mac только подготавливают файлы. Плагин и аудиотесты запускают внутри виртуальной машины.
+Флаг `--setup` добавляет к двум ZIP автономный EXE. Скрипт формирует ресурсы в `build-cross/setup`, компилирует `tools/Setup.cpp` для x86_64 и сверяет содержимое каждого встроенного файла с данными комплекта. Версия установщика берётся из CMakeLists.txt. Для этого пути нужен однофайловый VST3. Цели установщика в проекте Visual Studio пока нет. Сборка не подписывается автоматически.
+
+Начиная с 0.5.0 процессор и панель собираются также в диагностическом хосте. При ручной пересборке запускай `tools/build-plugin` до `tools/build-check`. На Mac только подготавливают файлы. Плагин и тесты запускают в интерактивной Windows 11. [Проверка покрытия](TESTING.md#покрытие-в-windows) использует отдельный исполняемый файл.
 
 ### Исходники из GitHub Releases
 
-В разделе [Releases](https://github.com/F77-code/VIRGIL/releases) скачай `VIRGIL-0.4.1-Source.zip`. В нём есть код проекта, скрипты, модули JUCE для этой сборки и исходники ARA API и ARA Library. Стандартные архивы GitHub **Source code** содержат только файлы репозитория.
+В разделе [Releases](https://github.com/F77-code/VIRGIL/releases) выбери `VIRGIL-<версия>-Source.zip` нужной версии. В нём есть код проекта, скрипты, модули JUCE для этой сборки и исходники ARA API и ARA Library. Стандартные архивы GitHub **Source code** содержат только файлы репозитория.
 
 Для кросс-сборки из распакованного комплекта на macOS с Apple Silicon открой корень архива. Каталог `build-cross` уже содержит модули JUCE с тремя исправлениями для MinGW и каталоги ARA. Список изменений приведён в `build-cross/JUCE-8.0.12/VIRGIL-CHANGES.txt`. Команды ниже добавляют компилятор и запускают сборку.
 
@@ -62,7 +68,9 @@ echo 'b4351e7d29b9b0a706802a29e9006b0c617e06608d8d781d521d463c783bf46c  build-cr
 
 ### Результаты сборки
 
-- `build-cross/package/` содержит модуль и диагностику для запуска на тестовом стенде.
+- `dist/VIRGIL-0.9.0-Setup.exe` содержит VST3, программу меню, контроллер, инструкцию и лицензии. Для [испытаний](TESTING.md#установщик-windows) скопируй только EXE в отдельную папку Windows.
+
+- `build-cross/package/` содержит модуль и диагностику для запуска на тестовом стенде. В эту папку и в оба архива входит `VIRGIL.exe`, который собирает `tools/build-import.sh` при запуске `tools/build-check`.
 - Установочный архив в `dist/` с суффиксом `-RU.zip` содержит VST3, текстовую инструкцию, контрольную сумму, лицензии и ссылку на исходники.
 - Диагностический архив в `dist/` с суффиксом `-Tests.zip` содержит тот же VST3, VIRGIL-Check.exe, инструкцию для тестов, контрольные суммы и уведомления.
 - `build-cross/VIRGIL.map` хранится отдельно от публичных файлов. Сохраняй карту с хешем DLL для [разбора сбоев](CRASH-031.md).

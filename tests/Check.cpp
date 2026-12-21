@@ -1,5 +1,5 @@
 #include "TimelineTests.h"
-#include "Session.h"
+#include "Bridge.h"
 #include <cstdio>
 #include <windows.h>
 using namespace virgil;
@@ -13,6 +13,14 @@ static void pump(int ms){
         while(PeekMessage(&msg,nullptr,0,0,PM_REMOVE)){TranslateMessage(&msg);DispatchMessage(&msg);}
         Sleep(10);
     }while(GetTickCount64()<end);
+}
+template<class Condition> static bool waitForUI(Condition ready){
+    const auto deadline=GetTickCount64()+2000;
+    while(!ready()){
+        if(GetTickCount64()>=deadline)return false;
+        pump(10);
+    }
+    return true;
 }
 static bool testEditorState(){
     EditorState a,b;
@@ -47,10 +55,23 @@ static bool testEditorState(){
 #include "Fixture.h"
 #include "Reconnect.h"
 #include "Rate.h"
+#include "TransportTests.h"
+#include "PlaybackTests.h"
+#include "ExportTests.h"
+#include "PanelTests.h"
+#include "ImportTests.h"
+#include "LinkTests.h"
+#include "AutoFLTests.h"
+#include "SetupTests.h"
+#include "BridgeTests.h"
+#include "DropTests.h"
+#include "ValidationTests.h"
 static int core(){
     if(timelineCases()!=0)return fail("Timeline");
+    if(importTests())return 1;
     if(!testEditorState()||!checkArchiveBounds())return fail("Editor state or archive bounds");
-    if(rateBoundaries())return 1;
+    if(validationTests()||rateBoundaries()||transportTests()||linkTests()||playbackTests()||exportTests()||bridgeTests()||dropTests()||panelTests())return 1;
+    if(autoTests()||setupTests())return 1;
     TemporaryFile file(".wav");
     auto clip=std::make_shared<Clip>();
     auto err=marker(*clip,file.getFile());
@@ -103,15 +124,37 @@ static int editor(Tool tool){
     if(err.isNotEmpty())return fail(err);
     auto path=findModule(tool);
     if(!path.exists())return fail(fileOf(tool)+" absent from Common Files/VST3");
+    if(tool==Tool::vovious){
+        Session invalidRate;
+        if(invalidRate.open(path,clip,0,nullptr,{},nullptr,tool,{},-1)!="Invalid host sample rate"
+           ||invalidRate.bpm!=120)return fail("Invalid host rate or tempo fallback");
+        Session mismatched;
+        MemoryBlock old("abc",3);
+        if(mismatched.open(path,clip,120,&old,"different",nullptr,tool)!="Incompatible ARA archive"
+           ||mismatched.sourceKey!="source-1"||mismatched.editKey!="edit-1"||old.getSize()!=3)
+            return fail("Reject incompatible legacy archive");
+    }
     clip->reads=0;
     printf("TEST  %s x64 / ARA binding\n", nameOf(tool).toRawUTF8());
     MemoryBlock archive,vst;
     String id,uid;
     {
-        Session s;
+        Bridge bridge;
+        bridge.chooseEditor(tool);
+        bridge.clip=clip;
+        bridge.prepareToPlay(clip->rate,512);
+        auto opening=std::make_unique<Session>();
+        auto& s=*opening;
         err=s.open(path,clip,120,nullptr,{},nullptr,tool);
         if(err.isNotEmpty())return fail(err);
+        bridge.session=std::move(opening);
         puts("PASS  ARA document and renderers");
+        bridge.running=true;
+        PanelFixture controls(bridge);
+        auto* active=controls.find(nameOf(tool));
+        auto* other=controls.find(nameOf(tool==Tool::vovious?Tool::melodyne:Tool::vovious));
+        if(!active||!active->isEnabled()||!other||other->isEnabled())return fail("Tools while FL plays");
+        bridge.running=false;
         std::unique_ptr<AudioProcessorEditor> view(s.instance->createEditorIfNeeded());
         if(!view)return fail("ARA editor");
         puts("PASS  ARA editor");
@@ -122,6 +165,7 @@ static int editor(Tool tool){
         }
         printf("ARA reads before play = %d\n",clip->reads.load());
         if(s.updates->busy)return fail("Analysis pending");
+        if(!clip->reads)return fail("No ARA reads before Play");
         float peak=0;
         for(int i=0;i<clip->pcm.getNumSamples();i+=512){
             s.process(i,jmin(512,clip->pcm.getNumSamples()-i));
@@ -147,9 +191,9 @@ int main(int argc,char** argv){
     const bool batch=args.contains("--batch");
     args.removeString("--batch");
     const auto mode=args.isEmpty()?String("--basic"):args[0];
-    const StringArray modes{"--basic","--core","--plugin","--ara","--melodyne","--reconnect","--rates","--all"};
+    const StringArray modes{"--basic","--core","--plugin","--ara","--melodyne","--reconnect","--rates","--melodyne-rates","--playback","--all"};
     if(args.size()>1||!modes.contains(mode)){
-        puts("VIRGIL-Check [--basic|--core|--plugin|--ara|--melodyne|--reconnect|--rates|--all] [--batch]");
+        puts("VIRGIL-Check [--basic|--core|--plugin|--ara|--melodyne|--reconnect|--rates|--melodyne-rates|--playback|--all] [--batch]");
         return 2;
     }
     ScopedJuceInitialiser_GUI gui;
@@ -167,7 +211,9 @@ int main(int argc,char** argv){
     run("--plugin",plugin,true);
     run("--ara",[]{return editor(Tool::vovious);});
     run("--reconnect",reconnect);
-    run("--rates",checkRates);
+    run("--rates",[]{return checkRates(Tool::vovious);});
+    run("--melodyne-rates",[]{return checkRates(Tool::melodyne);});
+    run("--playback",playbackIntegration);
     run("--melodyne",[]{return editor(Tool::melodyne);});
     printf("DONE / %d failed suites\n",failures);
     if(!batch){puts("Enter to close");getchar();}

@@ -67,18 +67,24 @@ inline String inspect(Steinberg::IPluginFactory& api,Tool tool,PluginDescription
     }
     return result.hasARAExtension?String{}:String("Matching ARA factory not found");
 }
+struct Cached {
+    PluginDescription desc;
+    int64_t bytes=0;
+    bool matches(const String& path,int64_t size,Time modified)const{
+        return desc.fileOrIdentifier==path&&bytes==size&&desc.lastFileModTime==modified;
+    }
+};
 inline String describe(const File& module,Tool tool,PluginDescription& result){
     if(!module.getFileName().equalsIgnoreCase(fileOf(tool)))return "Select "+fileOf(tool);
     const auto binary=module.isDirectory()?module.getChildFile("Contents/x86_64-win").getChildFile(fileOf(tool)):module;
     if(!binary.existsAsFile())return "Missing Windows x64 module";
     // Access only on the host message thread. Cache metadata, never factory or context pointers.
-    struct Cached {PluginDescription desc; int64_t bytes=0;};
     static std::array<Cached,2> cache;
     auto& hit=cache[size_t(tool)];
     auto path=binary.getFullPathName();
     auto size=binary.getSize();
     auto modified=binary.getLastModificationTime();
-    if(hit.desc.fileOrIdentifier==path&&hit.bytes==size&&hit.desc.lastFileModTime==modified){
+    if(hit.matches(path,size,modified)){
         result=hit.desc;return {};
     }
     Factory factory;

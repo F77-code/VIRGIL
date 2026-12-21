@@ -1,5 +1,6 @@
 #!/bin/bash
 set -e
+bash "$VIRGIL_SRC/tools/build-import.sh"
 "$VIRGIL_SRC/tools/cc" "$VIRGIL_SRC/tests/Check.cpp"
-"$VIRGIL_SRC/tools/link" gui1.o obj/{juce_*,Check.cpp}.o -o VIRGIL-Check.exe
+"$VIRGIL_SRC/tools/link" gui1.o obj/{juce_*,Plugin.cpp,Check.cpp}.o -o VIRGIL-Check.exe
 llvm/bin/llvm-strip VIRGIL-Check.exe

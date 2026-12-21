@@ -14,5 +14,8 @@ Third-party notices
 This software is based in part on the work of the Independent JPEG Group.
 The project uses JUCE 8.0.12, Celemony ARA SDK 2.2.0 and Steinberg VST3 SDK.
 The experimental Windows x64 build uses LLVM-MinGW.
+Windows MIDI Services COM declarations are based on Microsoft's MIDI
+interface definitions (MIT, see Windows-MIDI-LICENSE.txt).
+https://github.com/microsoft/MIDI/tree/5c602cf0952063749d8c4d2816f302271b4e647f/src/in-box
 Third-party notices apply to their respective components.
 FL Studio, Vovious and Melodyne are not included.

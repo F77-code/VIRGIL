@@ -14,11 +14,16 @@ case "$target" in
   *_Harfbuzz|*_CompilationTime|*_ara) file=$modules/${target%_*}/$target.cpp ;;
   *) file=$modules/$target/$target.cpp ;;
 esac
+output="obj/$name.o"
+if [[ ${VIRGIL_COVERAGE:-0} == 1 ]]; then
+  output="coverage/$name.o"
+  compiler+=(-mllvm -enable-name-compression=false -fprofile-instr-generate -fcoverage-mapping -fcoverage-prefix-map="$src"=. -fcoverage-compilation-dir=.)
+fi
 version=$(awk '/^project\(Virgil VERSION / {print $3}' "$src/CMakeLists.txt")
 [[ $version =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || exit 2
 code=$(( (BASH_REMATCH[1] << 16) | (BASH_REMATCH[2] << 8) | BASH_REMATCH[3] ))
 "${compiler[@]}" -w -O1 -fms-extensions -ffunction-sections -fdata-sections \
   "-DJucePlugin_VersionString=\"$version\"" "-DJucePlugin_VersionCode=$code" \
   -I"$src/source" -I"$modules" -I"$modules/juce_audio_processors_headless/format_types/VST3_SDK" \
-  -I"$PWD/ara22" -include "$src/tools/cross.h" -c "$file" -o "obj/$name.o" \
+  -I"$PWD/ara22" -include "$src/tools/cross.h" -c "$file" -o "$output" \
   >"obj/$name.log" 2>&1 || { head -30 "obj/$name.log"; exit 1; }
