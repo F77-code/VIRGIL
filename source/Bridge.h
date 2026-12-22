@@ -28,9 +28,11 @@ struct DesktopActions {
 struct Bridge final : AudioProcessor, private Timer {
     std::unique_ptr<DesktopActions> desktop=std::make_unique<DesktopActions>();
     AutoFL automatic;
+    std::unique_ptr<flimport::Marker> activeInstance;
     explicit Bridge(FLPreferences* prefs=nullptr)
         :AudioProcessor(BusesProperties().withInput("Input",AudioChannelSet::stereo(),true)
                                          .withOutput("Output",AudioChannelSet::stereo(),true)),automatic(prefs){
+        if(prefs)activeInstance=std::make_unique<flimport::Marker>(L"Active",GetCurrentProcessId());
         // FL hides non-automatable parameters. Only the immutable name is
         // used for routing. Changing its value cannot initiate a command.
         addParameter(new AudioParameterFloat(ParameterID{"transportLink",1},"VLink "+String(int(instanceKey)),
@@ -148,16 +150,24 @@ struct Bridge final : AudioProcessor, private Timer {
     EditorState editors;
     int seenRevision=0;
     bool invalidState=false, switching=false;
-    bool protectedSource()const{return invalidState||session||editors.stored();}
+    // Only the active file owns PCM, a window and an ARA document.
+    static constexpr int maxFiles=32;
+    std::vector<ValueTree> history;
+    uint64_t fileRevision=0;
+    bool protectedSource()const{return invalidState||session||editors.stored()||!history.empty();}
+    bool canNext()const{
+        return clip&&!unavailable()&&!running&&!recording&&!isNonRealtime()&&request==Request::idle
+            &&(!session||(ready()&&!session->transport.requested()));
+    }
     flimport::Receiver inbox;
     bool canReceive()const{return !clip&&!protectedSource()&&!unavailable();}
-    void toggleReceive(){
+    void toggleReceive(bool allowNext=false){
         if(inbox.active()){
             automatic.waiting=false;automatic.cancelled=true;
             automatic.count(false);
             inbox.close();status="FL import cancelled.";return;
         }
-        if(!canReceive()){status="Use an empty instance. Source protected.";return;}
+        if(!canReceive()&&!(allowNext&&canNext())){status="Stop playback and wait for the editor. Source protected.";return;}
         status=inbox.arm()?"Right-click the sample waveform in FL and choose VIRGIL.":
                            "Cannot receive. Cancel Receive FL on the other instance first.";
     }
@@ -165,9 +175,11 @@ struct Bridge final : AudioProcessor, private Timer {
         std::wstring path;
         if(!inbox.take(path))return;
         automatic.waiting=false;
-        if(!canReceive()){status="Import skipped. Source protected.";return;}
+        if(!(clip?canNext():canReceive())){status="Import skipped. Source protected.";return;}
         if(!flimport::supported(path)){status="Choose one local WAV or Ogg file.";return;}
-        load(File(String(path.c_str())),"FL menu",true);
+        const File file(String(path.c_str()));
+        if(clip)nextFile(file,"FL menu");
+        else load(file,"FL menu",true);
     }
     void setAutoFL(bool enabled){
         if(!automatic.prefs||!automatic.prefs->change(enabled)){
@@ -185,7 +197,8 @@ struct Bridge final : AudioProcessor, private Timer {
             a.reset();
             return;
         }
-        a.count(canReceive()&&!a.cancelled&&validHz(sampleRate.load()));
+        a.count(!a.cancelled&&validHz(sampleRate.load())&&
+                (canReceive()||(a.prefs->instances==1&&canNext())));
         if(a.waiting&&!a.unique()){inbox.close();a.waiting=false;}
         if(running||recording||isNonRealtime()||unavailable())return;
         if(a.unique()&&!inbox.active())a.waiting=inbox.arm();
@@ -276,8 +289,7 @@ struct Bridge final : AudioProcessor, private Timer {
                 audibleBlocks.fetch_add(1,std::memory_order_relaxed);
         });
     }
-    void remember(){
-        if(invalidState)return;
+    ValueTree currentState()const{
         ValueTree v("Virgil2");
         if(clip){
             v.setProperty("path",clip->file.getFullPathName(),nullptr);
@@ -292,8 +304,51 @@ struct Bridge final : AudioProcessor, private Timer {
         if(lastProjectWav.isNotEmpty())v.setProperty("lastProjectWav",lastProjectWav,nullptr);
         v.setProperty("renderOnClose",renderOnClose,nullptr);
         v.setProperty("autoConnect",autoConnect,nullptr);
+        return v;
+    }
+    // A flat list avoids nested histories. Reuse inactive archives between
+    // saves and replace only the first child while holding the cache lock.
+    uint64_t cachedRevision=0;
+    void remember(){
+        if(invalidState)return;
+        auto v=currentState();
         std::lock_guard lock(stateMutex);
-        if(!pending.isValid())cache=v;
+        if(pending.isValid())return;
+        if(history.empty()){cache=v;return;}
+        if(!cache.hasType("Virgil3")||cachedRevision!=fileRevision){
+            cache=ValueTree("Virgil3");
+            for(auto& item:history){
+                if(item.getParent().isValid())item=item.createCopy();
+                cache.addChild(item,-1,nullptr);
+            }
+            cachedRevision=fileRevision;
+        }else cache.removeChild(0,nullptr);
+        cache.addChild(v,0,nullptr);
+    }
+    bool unpack(ValueTree& root){
+        ++fileRevision;
+        history.clear();
+        if(!root.hasType("Virgil3"))return true;
+        if(root.getNumChildren()<2||root.getNumChildren()>maxFiles)return false;
+        StringArray paths;
+        EditorState checked;
+        for(auto item:root){
+            const auto path=ClipTarget::localPath(item["path"].toString());
+            if(!item.hasType("Virgil2")||path.isEmpty()||paths.contains(path,true)||!checked.read(item))return false;
+            paths.add(path);
+        }
+        for(int i=1;i<root.getNumChildren();++i)history.push_back(root.getChild(i));
+        root=root.getChild(0);
+        return true;
+    }
+    static double savedStart(const ValueTree& v){
+        const auto seconds=v.hasProperty("startSeconds")?double(v["startSeconds"]):
+            legacyAnchor((juce::int64)v.getProperty("start",-1),double(v["rate"]));
+        return std::isfinite(seconds)&&seconds>=0?seconds:-1.0;
+    }
+    static bool matches(const Clip& c,const ValueTree& v){
+        return c.pcm.getNumSamples()==int(v["samples"])&&c.rate==double(v["rate"])&&
+               c.pcm.getNumChannels()==int(v["channels"]);
     }
     bool snapshot(){
         if(!ready()||!audio.trySuspend())return false;
@@ -321,7 +376,7 @@ struct Bridge final : AudioProcessor, private Timer {
     void setStateInformation(const void* ptr,int n)override{
         if(!ptr||n<=0)return;
         auto v=ValueTree::readFromData(ptr,size_t(n));
-        if(!v.hasType("Virgil1")&&!v.hasType("Virgil2"))return;
+        if(!v.hasType("Virgil1")&&!v.hasType("Virgil2")&&!v.hasType("Virgil3"))return;
         std::lock_guard lock(stateMutex);
         loading=true;preview=false;pending=v;cache=v;
     }
@@ -343,6 +398,8 @@ struct Bridge final : AudioProcessor, private Timer {
             automatic.reset();
             closeSession();clip.reset();clearOutput();anchorSeconds=-1;
             {std::lock_guard lock(stateMutex);loading=pending.isValid();}
+            invalidState=!unpack(v);
+            if(invalidState){status="Invalid file list. Archives protected.";return;}
             const auto savedFolder=ClipTarget::localPath(v["renderFolder"].toString());
             renderFolder=savedFolder.isEmpty()?File():File(savedFolder);
             lastProjectWav=v["lastProjectWav"].toString();
@@ -357,12 +414,10 @@ struct Bridge final : AudioProcessor, private Timer {
                 status=invalidState?"Source missing. Archive protected.":"Open a WAV";
                 return;
             }
-            auto seconds=v.hasProperty("startSeconds")?double(v["startSeconds"]):
-                legacyAnchor((juce::int64)v.getProperty("start",-1),double(v["rate"]));
-            anchorSeconds=std::isfinite(seconds)&&seconds>=0?seconds:-1.0;
+            anchorSeconds=savedStart(v);
             auto c=std::make_shared<Clip>();
             if(!File::isAbsolutePath(path)||path.startsWith("\\\\")||c->load(File(path)).isNotEmpty()
-               ||c->pcm.getNumSamples()!=int(v["samples"])||c->rate!=double(v["rate"])||c->pcm.getNumChannels()!=int(v["channels"])){
+               ||!matches(*c,v)){
                 invalidState=true;status="Source unavailable. Restore the original WAV and reopen the project.";
                 return;
             }
@@ -420,15 +475,43 @@ struct Bridge final : AudioProcessor, private Timer {
     }
     void load(const File& f,String method,bool openEditor=false) {
         if(unavailable()){status="Busy or protected. Drop again when ready.";return;}
-        if(protectedSource()){status="Use a new instance for a different source. Edits protected.";return;}
+        if(protectedSource()){status="Use Next WAV or the FL menu. Edits protected.";return;}
         auto c=std::make_shared<Clip>();
         auto err=c->load(f);if(err.isNotEmpty()){status=err;return;}
         inbox.close();
         automatic.count(false);automatic.waiting=false;
+        ++fileRevision;
         clip=c;origin=method;anchorSeconds=-1;preview=false;clearOutput();
         status="Full file received. Set its song start before enabling Edit.";
         remember();
         if(autoConnect||openEditor)connect();
+    }
+    void nextFile(const File& file,String method){
+        if(!canNext()){status="Stop playback and wait for analysis or export.";return;}
+        if(clip->file==file){connect();return;}
+        const auto it=std::find_if(history.begin(),history.end(),[&](const ValueTree& item){
+            return item["path"].toString().equalsIgnoreCase(file.getFullPathName());
+        });
+        const bool returning=it!=history.end();
+        if(!returning&&history.size()>=maxFiles-1){status="32 files in this instance. Use another VIRGIL.";return;}
+        auto next=std::make_shared<Clip>();
+        auto error=next->load(file);
+        if(error.isNotEmpty()){status=error;return;}
+        EditorState restored;
+        restored.selected=editors.selected;
+        if(returning&&(!matches(*next,*it)||!restored.read(*it))){
+            status="File or archive changed. Restore the original source.";return;
+        }
+        const double start=returning?savedStart(*it):-1.;
+        if(session&&!detachWithEdits())return;
+        if(returning)history.erase(it);
+        history.insert(history.begin(),currentState());
+        ++fileRevision;
+        inbox.close();automatic.count(false);automatic.waiting=false;
+        clip=std::move(next);editors=std::move(restored);origin=method;
+        anchorSeconds=start;preview=false;clearOutput();
+        remember();
+        connect();
     }
     void show(){
         if(!session)return;

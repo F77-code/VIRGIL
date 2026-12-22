@@ -6,6 +6,7 @@
 #include <iterator>
 #include <string>
 #include <string_view>
+#include "WindowsMidiOutput.h"
 
 namespace virgil::flimport {
 // One opt-in, single-use destination per host process. The sender must be
@@ -29,6 +30,37 @@ inline DWORD parentProcess(DWORD process=GetCurrentProcessId()){
 inline std::wstring name(DWORD host){
     return L"Local\\VIRGIL.File.v1."+std::to_wstring(host);
 }
+// Lifetime markers distinguish an occupied instance from a missing effect.
+// Neither a host nor another helper may accidentally start a second insertion.
+struct Marker {
+    HANDLE handle=nullptr;
+    bool first=false;
+    Marker(const wchar_t* kind,DWORD host){
+        const auto key=std::wstring(L"Local\\VIRGIL.")+kind+L"."+std::to_wstring(host);
+        handle=CreateEventW(nullptr,TRUE,FALSE,key.c_str());
+        first=handle&&GetLastError()!=ERROR_ALREADY_EXISTS;
+    }
+    Marker(const Marker&)=delete;
+    ~Marker(){if(handle)CloseHandle(handle);}
+};
+
+// Keep a zero-byte ticket alive only for the lifetime of the external tool's
+// request. No audio path, preset or command is supplied through this file.
+struct Ticket {
+    HANDLE file=INVALID_HANDLE_VALUE;
+    Ticket()=default;
+    Ticket(const Ticket&)=delete;
+    ~Ticket(){if(file!=INVALID_HANDLE_VALUE)CloseHandle(file);}
+    bool start(DWORD host,DWORD token){
+        wchar_t temp[32768]{};
+        const auto n=GetEnvironmentVariableW(L"TEMP",temp,DWORD(std::size(temp)));
+        if(!n||n>=std::size(temp)||file!=INVALID_HANDLE_VALUE)return false;
+        const auto path=std::wstring(temp)+L"\\VIRGIL-"+std::to_wstring(host)+L"-"+std::to_wstring(token)+L".request";
+        file=CreateFileW(path.c_str(),GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_DELETE,nullptr,
+                         CREATE_NEW,FILE_ATTRIBUTE_TEMPORARY|FILE_FLAG_DELETE_ON_CLOSE,nullptr);
+        return file!=INVALID_HANDLE_VALUE;
+    }
+};
 
 struct Slot {
     enum : LONG { empty=0, writing, ready };
@@ -97,15 +129,44 @@ inline bool supported(std::wstring_view path){
     return localDrive(GetDriveTypeW(root));
 }
 
-enum class Result { sent, missing, busy, invalid };
+enum class Result { sent, missing, busy, invalid, occupied, noMidi, timeout };
 class Sender final : private Mapping {
 public:
-    static Result command(const wchar_t* line){
+    using PreparePorts=bool(*)();
+    static Result command(const wchar_t* line,PreparePorts prepare=nullptr){
         int count=0;
         auto** args=CommandLineToArgvW(line,&count);
-        const auto result=args&&count==2?send(parentProcess(),args[1]):Result::invalid;
+        const auto host=parentProcess();
+        auto result=args&&count==2?send(host,args[1]):Result::invalid;
+        if(result==Result::missing&&prepare){
+            WindowsMidiOutput wire;
+            result=insert(host,args[1],wire,prepare);
+        }
         LocalFree(args);
         return result;
+    }
+    // The helper may wait. FL's audio and UI threads must never wait for it.
+    static Result insert(DWORD host,std::wstring_view path,WindowsMidiOutput& wire,
+                         PreparePorts prepare=nullptr,int retries=160){
+        if(!host||host>0x0fffffff||!supported(path))return Result::invalid;
+        const auto attributes=GetFileAttributesW(std::wstring(path).c_str());
+        if(attributes==INVALID_FILE_ATTRIBUTES||(attributes&FILE_ATTRIBUTE_DIRECTORY))return Result::invalid;
+        Marker pending(L"Pending",host);
+        if(!pending.first)return Result::busy;
+        {Marker live(L"Active",host);if(!live.first)return Result::occupied;}
+        // Loopback endpoints are transient. Recreate them only when a first
+        // insertion needs them, never while delivering to an existing plugin.
+        if(!wire.open()&&(!prepare||!prepare()||!wire.open()))return Result::noMidi;
+        Ticket ticket;
+        const DWORD token=(GetTickCount()^GetCurrentProcessId())&0x0fffffff;
+        if(!ticket.start(host,token)||!wire.send({Action::insert,token},host))
+            return Result::missing;
+        for(int i=0;i<retries;++i){
+            Sleep(50);
+            const auto result=send(host,path);
+            if(result!=Result::missing)return result;
+        }
+        return Result::timeout;
     }
     static Result send(DWORD host,std::wstring_view path){
         if(!supported(path))return Result::invalid;

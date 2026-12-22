@@ -9,7 +9,7 @@ struct FLPreferences {
     explicit FLPreferences(HKEY root):user(root),enabled(setup::automatic(root)){}
     HKEY user;
     bool enabled;
-    std::atomic<int> candidates{0};
+    std::atomic<int> candidates{0},instances{0};
     bool change(bool on){
         if(!setup::save(user,on))return false;
         enabled=on;
@@ -20,8 +20,8 @@ struct FLPreferences {
 // All transitions are on the message thread apart from retirement, which may
 // occur on a host worker. Count eligible instances without retaining pointers.
 struct AutoFL {
-    explicit AutoFL(FLPreferences* p):prefs(p){}
-    ~AutoFL(){count(false);}
+    explicit AutoFL(FLPreferences* p):prefs(p){if(prefs)++prefs->instances;}
+    ~AutoFL(){count(false);if(prefs)--prefs->instances;}
     AutoFL(const AutoFL&)=delete;
     FLPreferences* const prefs;
     bool enabled()const{return prefs&&prefs->enabled;}

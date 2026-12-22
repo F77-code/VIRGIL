@@ -177,8 +177,9 @@ int setup(std::wstring_view command){
     }
     auto result=profile.install(ensurePorts());
     auto details=describe(result);
-    details+=L"\n\nOpen FL Studio and add VIRGIL to a dedicated vocal insert. "
-             L"If absent, choose Options > Manage plugins > Find installed plugins.";
+    details+=L"\n\nIn FL Studio, choose Add > Refresh plugin list (fast scan). "
+             L"Stop playback and right-click the waveform > Tools > VIRGIL. "
+             L"Check the vocal insert before using Edit.";
     dialog(result.complete()?L"VIRGIL is ready":L"VST3 installed. Check FL integration",details,nullptr,!result.complete());
     return result.complete()?success:partial;
 }

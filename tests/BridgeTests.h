@@ -584,6 +584,42 @@ static int playbackIntegration(){
     b.connect();
     if(!b.session||b.session->uid!=uid||b.clip!=original)return fail("Retry after failed reconnect");
     puts("PASS  reconnect, protected archive and retry");
+    TemporaryFile additional(".wav");
+    if(marker(source,additional.getFile()).isNotEmpty())return fail("Second source fixture");
+    if(!waitForUI([&]{return b.canNext();}))return fail("Next file unavailable");
+    b.audio.run([&]{b.nextFile(additional.getFile(),"Open");});
+    if(b.clip!=original||!b.history.empty())return fail("Switch while renderer in use");
+    b.session->transport.start();
+    if(b.canNext())return fail("Switch while playing solo");
+    b.session->transport.stop();
+    b.setAutoFL(true);
+    if(!waitForUI([&]{return b.inbox.active();}))return fail("Rearm automatic next");
+    {
+        Bridge another(&defaults);
+        b.timerCallback();
+        if(b.inbox.active())return fail("Ambiguous active instance");
+    }
+    b.timerCallback();
+    if(flimport::Sender::send(GetCurrentProcessId(),additional.getFile().getFullPathName().toWideCharPointer())
+       !=flimport::Result::sent)return fail("Send next via FL");
+    b.timerCallback();
+    if(!b.session||b.session->uid==uid||b.anchorSeconds!=-1||b.preview||b.history.size()!=1||
+       b.clip->file!=additional.getFile())return fail("Second real ARA document");
+    const auto secondUid=b.session->uid;
+    if(!waitForUI([&]{return b.canNext();}))return fail("Second source analysis");
+    b.anchorSeconds=3.25;
+    MemoryBlock two;
+    b.getStateInformation(two);
+    b.setStateInformation(two.getData(),int(two.getSize()));b.timerCallback();
+    if(b.session||b.history.size()!=1||b.editors.current().uid!=secondUid)return fail("Restore second ARA archive");
+    b.nextFile(file.getFile(),"Recall");
+    if(!b.session||b.session->uid!=uid||b.anchorSeconds!=anchor)return fail("First archive lost");
+    if(!waitForUI([&]{return b.canNext();}))return fail("First archive recall");
+    b.nextFile(additional.getFile(),"Recall");
+    if(!b.session||b.session->uid!=secondUid||b.anchorSeconds!=3.25||b.history.size()!=1)
+        return fail("Second archive lost");
+    b.setAutoFL(false);
+    puts("PASS  two real ARA documents, automatic FL reuse and round trip");
     puts("PASS  real editor export");
     b.setPlayHead(nullptr);
     return 0;

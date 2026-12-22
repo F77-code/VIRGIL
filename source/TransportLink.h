@@ -4,7 +4,7 @@
 #include <atomic>
 
 namespace virgil {
-enum class Action : uint8_t { none, seek, play, stop, stopAt };
+enum class Action : uint8_t { none, seek, play, stop, stopAt, insert };
 struct SongCommand {
     Action action{};
     uint32_t ms{};

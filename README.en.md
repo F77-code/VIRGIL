@@ -18,14 +18,15 @@ You’ll need **Windows 11**, **FL Studio 2026**, and an ARA2-compatible version
 
 ### One-time Auto FL setup
 
-The installer adds **VIRGIL** to the audio clip’s context menu and enables **Auto FL** for your Windows account. Once you see **VIRGIL is ready**, the settings apply to all your projects.
+The installer adds **VIRGIL** to the waveform menu and enables **Auto FL** for your Windows account. Starting with 0.11.0, automatic insertion requires **VIRGIL Transport** on the **VIRGIL FL** input in **F10 → MIDI**.
 
 ## Open a clip from the right-click menu
 
 1. Stop playback and double-click the clip in the Playlist. If the vocal needs its own Mixer track, right-click the **Track** field and choose **Assign to free mixer track**.
-2. Open the Mixer (**F9**) and insert **VIRGIL** in the first effect slot on the **vocal track**. Choose **Vovious** or **Melodyne**.
-3. Return to the **Audio Clip** window, right-click the waveform at the bottom, and choose **VIRGIL** under **Tools**. The editor opens automatically.
-4. Wait for the analysis to finish, then edit the notes. Click **Show editor** to reopen the editor.
+2. In **Audio Clip**, right-click the waveform and choose **Tools → VIRGIL**. If there is no instance yet, the controller tries to load VIRGIL from FL Studio’s plug-in database. **Vovious** opens by default. Click **Melodyne** in the panel to switch editors.
+3. Check the Mixer (**F9**). VIRGIL uses the selected vocal’s dedicated track if it has no effects, or looks for a free Insert. It leaves routing unchanged. For **Edit**, route only the vocal to that track. If needed, add VIRGIL manually before the effects and send the clip again.
+
+For the next file, choose **Tools → VIRGIL** again or click **Next WAV**. Switch between up to 32 files using the list above the waveform. Each keeps its own edits and **Song start**. If several instances are open, select a target with **Receive FL** or **Next FL**.
 
 FL Studio sends the entire source file. To edit just a trimmed phrase, choose **Make unique as sample** first. To load a file from disk, click **Open WAV**.
 
@@ -43,8 +44,8 @@ Press **Space** in Vovious to play or pause the song with **Link FL** enabled, o
 
 ## Save your work
 
-- **Save in the project** — Click **Save edits**, wait for **Edits captured**, then save the FLP. Keep the source file in place. Click **Connect** when you reopen the project.
-- **Export a WAV** — Close Vovious or Melodyne and stop FL Studio playback. **Render on close** is enabled by default in **0.10.0**. Press **F5** and drag the green **Drag to Playlist** button from the floating window onto an empty track. Mute the original clip and turn off **Edit**.
+- **Save in the project** — Click **Save edits**, wait for **Edits captured**, then save the FLP. Keep the source files in place. Multi-file projects require VIRGIL 0.11.0 or later. Click **Connect** when you reopen the project.
+- **Export a WAV** — Close Vovious or Melodyne and stop FL Studio playback. **Render on close** is enabled by default. Press **F5** and drag the green **Drag to Playlist** button from the floating window onto an empty track. Mute the original clip and turn off **Edit**.
 
 **Project Audio** saves WAVs in the `Audio` folder next to the FLP. If VIRGIL cannot identify the folder, click **Choose folder** in the floating window. To export manually, disable **Render on close** and click **Render WAV**.
 

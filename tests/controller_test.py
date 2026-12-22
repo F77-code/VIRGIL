@@ -1,8 +1,11 @@
 """Run with Python 3 in Windows. No MIDI devices or FL session required."""
 from pathlib import Path
+import os
 import runpy
 import sys
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+from unittest.mock import patch
 
 
 def check():
@@ -19,7 +22,11 @@ def check():
         getLoopMode=lambda: 1, getSongLength=lambda unit: 10000,
         setSongPos=lambda pos, unit: calls.append((pos, unit)),
         start=lambda: calls.append("start"), stop=lambda: calls.append("stop"))
-    sys.modules.update(midi=SimpleNamespace(SONGLENGTH_MS=0), mixer=mixer,
+    midi = SimpleNamespace(SONGLENGTH_MS=0, CT_AudioClip=4, CT_Sampler=0)
+    channels = SimpleNamespace()
+    ui = SimpleNamespace(launchAudioEditor=lambda *args: calls.append(args),
+                         setHintMsg=lambda msg: calls.append('hint'))
+    sys.modules.update(midi=midi, mixer=mixer, channels=channels, ui=ui,
                        plugins=plugins, transport=transport)
     script = Path(__file__).resolve().parents[1] / 'scripts/VIRGIL/device_VIRGIL.py'
     receive = runpy.run_path(str(script))['OnSysEx']
@@ -83,6 +90,76 @@ def check():
     send(data=packet[:11] + [(pos >> i) & 127 for i in (0, 7, 14, 21)] + [247],
          expected=((pos, 0),))
     print("PASS  FL script, sender identity, bounds, recording and PAT guards")
+
+    def encoded(value):
+        return [(value >> i) & 127 for i in (0, 7, 14, 21)]
+
+    def insert(token, expected=(), host=os.getpid()):
+        send(data=packet[:6] + encoded(host) + [5] + encoded(token) + [247], expected=expected)
+
+    slots.clear()
+    mixer.getTrackCount = lambda: 5
+    names = {3: 'Bus'}
+    mixer.getTrackName = lambda i: names.get(i, 'Insert ' + str(i))
+    routes = [0, 2, 1]
+    channels.channelCount = lambda all_channels: len(routes)
+    channels.channelNumber = lambda global_index: 1
+    channels.getChannelType = lambda i, global_index: midi.CT_AudioClip
+    channels.getTargetFxTrack = lambda i, global_index: routes[i]
+    transport.getLoopMode = lambda: 0
+    transport.isPlaying = lambda: False
+    with TemporaryDirectory() as tmp, patch.dict(os.environ, TEMP=tmp), patch.object(sys, 'path', sys.path.copy()):
+        root = Path(tmp) / 'Профиль FL'
+        midi.__file__ = str(root / 'Shared/Python/Lib/midi.py')
+        sys.path.append(str(root / 'Settings/Hardware/VIRGIL'))
+        fst = root / 'Presets/Plugin database/Installed/Effects/VST3/VIRGIL.fst'
+        relative = os.path.relpath(fst, root / 'Data/System')
+
+        def loaded(track):
+            return [(False, '', track, relative, '')]
+
+        insert(1)
+        for token in range(1, 13):
+            (Path(tmp) / ('VIRGIL-%d-%d.request' % (os.getpid(), token))).touch()
+        insert(1, host=os.getpid() + 1)
+        transport.isRecording = lambda: True
+        insert(1)
+        transport.isRecording = lambda: False
+        transport.isPlaying = lambda: True
+        insert(1)
+        transport.isPlaying = lambda: False
+        insert(1, ['hint'])
+        fst.parent.mkdir(parents=True)
+        fst.touch()
+        insert(2, loaded(2))
+        insert(2)
+        slots[2, 4] = ('Reverb',)
+        insert(3, loaded(4))
+        routes.append(2)
+        slots.clear()
+        insert(4, loaded(4))
+        routes[1] = 0
+        slots[4, 24] = ('EQ',)
+        insert(5, loaded(5))
+        slots[5, 0] = ('Delay',)
+        insert(6, ['hint'])
+        slots.clear()
+        channels.channelNumber = lambda global_index: -1
+        insert(7, loaded(4))
+
+        def small_track(t, s):
+            if t == 4 or s >= 10:
+                raise RuntimeError()
+            return False
+
+        plugins.isValid = small_track
+        insert(8, loaded(5))
+        del midi.__file__
+        insert(9, ['hint'])
+        del os.environ['TEMP']
+        insert(10)
+        assert routes == [0, 0, 1, 2]
+    print("PASS  FL insert ticket, preset, playback guards, channel routing and free slots")
 
 
 if __name__ == '__main__':

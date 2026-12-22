@@ -1,5 +1,6 @@
 #pragma once
 #include <windows.h>
+#include <wincrypt.h>
 #include <tlhelp32.h>
 #include <filesystem>
 #include <fstream>
@@ -132,6 +133,15 @@ inline std::string_view controller(HMODULE module,int id=101){
     if(!data)return {};
     return {data,SizeofResource(module,r)};
 }
+inline bool previousController(std::string_view bytes){
+    // Exact SHA-256 of the unmodified controller shipped with 0.9.0–0.10.0.
+    constexpr BYTE previous[]{0xdb,0x00,0x0f,0xd0,0x01,0xaa,0xd4,0x95,0x2e,0xbf,0x9f,0x1a,0x81,0x27,0xd8,0x65,
+                              0x68,0x01,0x03,0xf1,0x57,0x2d,0xe6,0x15,0x64,0x30,0x61,0xf2,0x90,0xec,0x98,0xca};
+    BYTE hash[32]{};
+    DWORD size=sizeof hash;
+    return CryptHashCertificate2(L"SHA256",0,nullptr,reinterpret_cast<const BYTE*>(bytes.data()),
+                                 DWORD(bytes.size()),hash,&size)&&!memcmp(hash,previous,sizeof hash);
+}
 inline bool installController(const std::filesystem::path& settings,std::string_view bytes,decltype(&WriteFile) write=WriteFile){
     namespace fs=std::filesystem;
     std::error_code ec;
@@ -140,17 +150,22 @@ inline bool installController(const std::filesystem::path& settings,std::string_
     fs::create_directories(dir,ec);
     if(ec)return false;
     const auto file=dir/L"device_VIRGIL.py";
-    if(fs::exists(file,ec)){
-        if(fs::file_size(file,ec)!=bytes.size())return false;
+    const bool replacing=fs::exists(file,ec);
+    if(replacing){
+        if(fs::file_size(file,ec)>128*1024)return false;
         std::ifstream input(file,std::ios::binary);
-        return std::string(std::istreambuf_iterator<char>(input),{})==bytes;
+        const std::string current(std::istreambuf_iterator<char>(input),{});
+        if(current==bytes)return true;
+        if(!previousController(current))return false;
     }
-    const auto handle=CreateFileW(file.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+    const auto next=replacing?dir/L"VIRGIL-update.tmp":file;
+    const auto handle=CreateFileW(next.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
     if(handle==INVALID_HANDLE_VALUE)return false;
     DWORD written=0;
     const bool ok=write(handle,bytes.data(),DWORD(bytes.size()),&written,nullptr)&&written==bytes.size();
     CloseHandle(handle);
-    if(!ok)DeleteFileW(file.c_str());
-    return ok;
+    if(ok&&(!replacing||MoveFileExW(next.c_str(),file.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)))return true;
+    DeleteFileW(next.c_str());
+    return false;
 }
 }

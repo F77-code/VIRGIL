@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(Virgil VERSION 0.10.0 LANGUAGES C CXX)
+project(Virgil VERSION 0.11.0 LANGUAGES C CXX)
 
 if(NOT WIN32 OR NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR CMAKE_GENERATOR_PLATFORM MATCHES "ARM")
     message(FATAL_ERROR "Use a Visual Studio generator with -A x64 on Windows 11.")
@@ -21,7 +21,7 @@ function(virgil_host target)
         JUCE_PLUGINHOST_ARA=1 JUCE_USE_OGGVORBIS=1 JUCE_USE_FLAC=0
         JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
     target_link_libraries(${target} PRIVATE
-        juce::juce_audio_processors juce::juce_audio_formats juce::juce_gui_extra winmm ole32)
+        juce::juce_audio_processors juce::juce_audio_formats juce::juce_gui_extra winmm ole32 crypt32)
 endfunction()
 
 juce_add_plugin(Virgil
@@ -42,7 +42,7 @@ target_include_directories(VirgilImport PRIVATE source tools scripts/VIRGIL)
 # The RC already includes the application manifest for both toolchains.
 target_link_options(VirgilImport PRIVATE /MANIFEST:NO)
 target_compile_definitions(VirgilImport PRIVATE NOMINMAX UNICODE _UNICODE JucePlugin_VersionString="${PROJECT_VERSION}")
-target_link_libraries(VirgilImport PRIVATE shell32 user32 advapi32 ole32 uuid winmm)
+target_link_libraries(VirgilImport PRIVATE shell32 user32 advapi32 ole32 uuid winmm crypt32)
 set_target_properties(VirgilImport PROPERTIES OUTPUT_NAME "VIRGIL")
 
 include(CTest)

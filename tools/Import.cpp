@@ -32,21 +32,33 @@ static int configure(HINSTANCE module){
     const auto com=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
     auto result=localProfile(exe).install(ensurePorts());
     if(SUCCEEDED(com))CoUninitialize();
-    auto text=describe(result)+L"\n\nOpen VIRGIL on a dedicated vocal insert.";
+    auto text=describe(result)+L"\n\nRefresh the FL plugin list. Stop playback and choose Tools > VIRGIL on a sample waveform.";
     MessageBoxW(nullptr,text.c_str(),title,MB_OK|MB_ICONINFORMATION);
     return result.complete()?0:1;
 }
 
-// No arguments opens interactive setup. Launch with file only sends a path.
+static bool preparePorts(){
+    const auto com=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
+    if(FAILED(com))return false;
+    const bool available=virgil::setup::ensurePorts();
+    CoUninitialize();
+    return available;
+}
+
+// No arguments opens interactive setup. Launch with file targets the parent FL.
 int WINAPI WinMain(HINSTANCE module,HINSTANCE,LPSTR args,int){
     using namespace virgil::flimport;
     if(!*args)return configure(module);
-    const auto result=Sender::command(GetCommandLineW());
+    const auto result=Sender::command(GetCommandLineW(),virgil::setup::automatic(HKEY_CURRENT_USER)?preparePorts:nullptr);
     if(result==Result::sent)return 0;
     const auto text=result==Result::invalid?L"Choose one WAV or Ogg in FL Studio. Set External tools to Launch with file.":
                     result==Result::busy?L"An import is already pending. Check the VIRGIL panel.":
-                    L"Click Receive FL on an empty VIRGIL instance in this FL Studio project first.\n"
-                    L"Use a dedicated vocal insert and keep the plugin unbridged.";
+                    result==Result::noMidi?L"VIRGIL Send is unavailable. Check Windows MIDI Services or add VIRGIL manually on a vocal insert.":
+                    result==Result::occupied?L"Stop playback and wait for analysis or export. If needed, click Receive FL or Next FL on the target.":
+                    result==Result::timeout?L"FL could not open VIRGIL. Stop playback, refresh the plugin list and check F10 > MIDI > VIRGIL FL.\n"
+                    L"Or add VIRGIL to a vocal insert and send the clip again.":
+                    L"Stop FL and click Receive FL or Next FL in the desired VIRGIL instance.\n"
+                    L"If needed, add VIRGIL to a dedicated vocal insert first. Keep the plugin unbridged.";
     MessageBoxW(nullptr,text,title,MB_OK|MB_ICONINFORMATION);
     return 1;
 }

@@ -10,6 +10,8 @@ class Panel final : public AudioProcessorEditor, public ClipTarget,private Timer
     ToggleButton autoConnect{"Auto-connect"},autoFL{"Auto FL"},onClose{"Render on close"};
     TextButton projectAudio{"Project Audio"};
     TextEditor seconds;
+    ComboBox files;
+    uint64_t displayedRevision=0;
     std::unique_ptr<FileChooser> picker;
     TextButton drop{"Drop pad"},vovious{"Vovious"},melodyne{"Melodyne"};
     const Clip* plotted=nullptr;
@@ -21,13 +23,14 @@ class Panel final : public AudioProcessorEditor, public ClipTarget,private Timer
              plugin?"*.vst3":"*.wav;*.ogg");
         p.desktop->browse(*picker,FileBrowserComponent::openMode|FileBrowserComponent::canSelectFiles|
                             (plugin?FileBrowserComponent::canSelectDirectories:0),
-            [safe=Component::SafePointer<Panel>(this),plugin,target](File f){
-                if(!safe||!f.exists())return;
+            [safe=Component::SafePointer<Panel>(this),plugin,target,revision=p.fileRevision](File f){
+                if(!safe||!f.exists()||revision!=safe->p.fileRevision)return;
                 if(plugin){
                     if(target!=safe->p.editors.selected||safe->p.session)return;
                     if(!f.getFileName().equalsIgnoreCase(fileOf(target))){safe->p.status="Choose "+fileOf(target);return;}
                     safe->p.module()=f;safe->p.status=nameOf(target)+" located. Click Connect.";
-                } else safe->p.load(f,"Open");
+                }else if(safe->p.clip)safe->p.nextFile(f,"Open");
+                else safe->p.load(f,"Open");
             });
     }
     void pin(double start){
@@ -38,7 +41,18 @@ class Panel final : public AudioProcessorEditor, public ClipTarget,private Timer
     }
     void timerCallback()override{
         auto* s=p.session.get();
-        if(p.clip.get()!=plotted){
+        if(p.clip.get()!=plotted||displayedRevision!=p.fileRevision){
+            displayedRevision=p.fileRevision;
+            files.clear(dontSendNotification);
+            files.setVisible(p.clip&&!p.history.empty());
+            if(files.isVisible()){
+                files.addItem(p.clip->file.getFileName(),1);
+                for(const auto& item:p.history){
+                    const File file(item["path"].toString());
+                    files.addItem(file.getFileName()+"   /   "+file.getParentDirectory().getFileName(),files.getNumItems()+1);
+                }
+                files.setSelectedId(1,dontSendNotification);
+            }
             plotted=p.clip.get();wave.clear();
             if(plotted){
                 const auto& buf=plotted->pcm;
@@ -52,14 +66,17 @@ class Panel final : public AudioProcessorEditor, public ClipTarget,private Timer
                 else seconds.setText(String(p.anchorSeconds.load(),4),false);
             }else seconds.clear();
         }
-        open.setEnabled(!p.protectedSource());locate.setEnabled(!s&&!p.switching);
+        const bool available=p.clip?p.canNext():p.canReceive();
+        files.setEnabled(available);
+        open.setButtonText(p.clip?"Next WAV":"Open WAV");
+        open.setEnabled(available);locate.setEnabled(!s&&!p.switching);
         locate.setVisible(!s);
         reconnect.setVisible(s!=nullptr);
         reconnect.setEnabled(p.ready()&&!p.running&&!p.recording&&!p.isNonRealtime());
-        receiveFL.setVisible(!p.clip);
-        receiveFL.setEnabled(p.canReceive());
+        receiveFL.setBounds(p.clip?juce::Rectangle<int>(236,429,117,33):juce::Rectangle<int>(288,141,144,34));
+        receiveFL.setEnabled(available||p.inbox.active());
         receiveFL.setToggleState(p.inbox.active(),dontSendNotification);
-        receiveFL.setButtonText(p.inbox.active()?"Cancel receive":"Receive FL");
+        receiveFL.setButtonText(p.inbox.active()?"Cancel receive":p.clip?"Next FL":"Receive FL");
         const bool canSwitch=!p.unavailable()&&(!s||(!s->updates->busy&&!p.running));
         const bool first=p.editors.selected==Tool::vovious;
         vovious.setToggleState(first,dontSendNotification);
@@ -113,8 +130,15 @@ public:
         melodyne.onClick=[this]{p.chooseEditor(Tool::melodyne);};
         drop.setBounds(309,17,91,33);
         drop.onClick=[this]{p.showPad(*this);};
-        receiveFL.setBounds(288,141,144,34);
-        receiveFL.onClick=[this]{p.toggleReceive();};
+        receiveFL.onClick=[this]{p.toggleReceive(p.clip!=nullptr);};
+        addChildComponent(files);
+        files.setBounds(24,72,318,27);
+        files.onChange=[this]{
+            const auto index=files.getSelectedId()-2;
+            if(displayedRevision!=p.fileRevision||index<0||index>=int(p.history.size()))return;
+            files.setSelectedId(1,dontSendNotification);
+            p.nextFile(File(p.history[size_t(index)]["path"].toString()),"Recall");
+        };
         open.setBounds(407,17,88,33);locate.setBounds(502,17,86,33);connect.setBounds(596,17,104,33);
         reconnect.setBounds(locate.getBounds());
         reconnect.onClick=[this]{p.reconnect();};
@@ -201,7 +225,7 @@ public:
         label("ARA 2  /  " JucePlugin_VersionString,19,34,103,12,muted);
         g.setColour(hover?Colour(0xff234a44):Colour(0xff1d2530));g.fillRoundedRectangle(16,65,688,126,9);
         if(auto c=p.clip){
-            label(c->file.getFileName(),28,73,315,16,Colours::white);
+            if(!files.isVisible())label(c->file.getFileName(),28,73,315,16,Colours::white);
             label(p.origin+(c->ogg?" Ogg":" WAV")+"  /  "+String(c->pcm.getNumSamples()/c->rate,3)+" s  /  "+String((int)c->rate)+" Hz  /  "+String(c->pcm.getNumChannels())+" ch",352,73,340,15,muted);
             g.setColour(mint);g.strokePath(wave,PathStrokeType(1.f));
         }else {
@@ -212,11 +236,11 @@ public:
                     "Use Drop pad for Playlist or Receive FL for the sample menu",armed?185:153,106,540,15,muted);
         }
         label("Song start",20,214,92,16,muted);
-        label(p.linked()?"Editor controls FL  /  SONG  /  Play, Stop and seek":
-              !p.automatic.enabled()?"Auto FL remembers receive and link for all projects":
-              p.automatic.paused?"Auto link paused. Click Link FL to reconnect.":
-              "Auto receive  /  Set Song start to link Vovious",
-              235,433,348,14,p.linked()?mint:muted);
+        label(p.linked()?"FL linked  /  SONG":
+              !p.automatic.enabled()?"Manual receive and link":
+              p.automatic.paused?"Auto link paused. Click Link FL.":
+              "Set Song start to link Vovious",
+              363,433,219,14,p.linked()?mint:muted);
         label(p.status,20,255,677,15,Colours::white);
         label(p.renderFolder==File()?"WAV destination   /   Audio next to the open FLP":p.renderFolder.getFullPathName(),20,324,680,14,muted);
         auto mode=[this]()->String{
