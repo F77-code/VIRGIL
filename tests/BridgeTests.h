@@ -22,6 +22,7 @@ static int bridgeTests(){
     b.prepareToPlay(48000,256);
     b.chooseEditor(Tool::melodyne);
     b.connect();
+    b.toggleLink();b.waitForExport();
     if(b.session||b.snapshot()||b.outputReady())return fail("Empty session");
     std::unique_ptr<AudioProcessorEditor> panel(b.createEditor());
     b.showPad(*panel);
@@ -41,6 +42,7 @@ static int bridgeTests(){
     b.receiveDrop({path},"Drop");
     if(!b.clip||b.anchorSeconds!=-1||b.protectedSource())return fail("Initial drop");
     b.renderFolder=file.getFile().getParentDirectory();
+    b.renderOnClose=false;
     b.autoConnect=true;
     b.anchorSeconds=1.5;
     b.remember();
@@ -55,7 +57,8 @@ static int bridgeTests(){
     if(copy.clip)return fail("Pending state overwritten");
     copy.timerCallback();
     if(!copy.clip||copy.anchorSeconds!=1.5||copy.renderFolder!=b.renderFolder||!copy.autoConnect||
-       copy.editors.selected!=Tool::melodyne||copy.session)return fail("FLP settings round trip");
+       copy.editors.selected!=Tool::melodyne||copy.session||copy.renderOnClose||copy.folderChosen)
+        return fail("FLP settings round trip");
     PanelFixture restored(copy);
     if(restored.seconds->getText().getDoubleValue()!=1.5)return fail("Restored position");
     MemoryBlock cached;
@@ -73,7 +76,8 @@ static int bridgeTests(){
     if(copy.hasPending()||!copy.clip)return fail("Unsupported state");
     ValueTree old("Virgil1");
     restore(old);
-    if(copy.clip||copy.autoConnect||copy.renderFolder!=File()||copy.invalidState)return fail("Legacy empty state");
+    if(copy.clip||copy.autoConnect||copy.renderFolder!=File()||copy.invalidState||!copy.renderOnClose)
+        return fail("Legacy empty state");
     if(!waitForUI([&]{return restored.seconds->getText().isEmpty();}))return fail("Clear stale time");
     old.setProperty("path",path,nullptr);
     old.setProperty("rate",48000,nullptr);
@@ -213,6 +217,8 @@ static int playbackIntegration(){
         if(!b.status.contains("F10"))return fail("MIDI setup");
         ui.invoke("Link FL");
         if(!b.linked()||!waitForUI([&]{return ui.find("Unlink FL");})||!ui.draw())return fail("Panel link");
+        ui.invoke("Copy info");
+        if(!ui.os.copied.contains("Link FL"))return fail("Linked diagnostic");
         auto& link=b.session->transport.link;
         ui.enter("2");
         b.editorSpace();b.timerCallback();
@@ -220,6 +226,9 @@ static int playbackIntegration(){
         ph.info.setTimeInSamples(96000);
         process();b.dispatchLink();
         if(!b.confirmation)return fail("Stopped FL did not start");
+        ph.info.setTimeInSamples(0);process();b.dispatchLink();
+        if(!b.confirmation)return fail("Unrelated song position confirmed Play");
+        ph.info.setTimeInSamples(96000);
         ph.info.setIsPlaying(true);process();b.dispatchLink();
         if(b.confirmation||!b.status.contains("confirmed"))return fail("FL play feedback");
         b.editorSpace();
@@ -328,13 +337,40 @@ static int playbackIntegration(){
     b.setNonRealtime(false);
     if(!b.snapshot())return fail("Snapshot");
     b.load(file.getFile(),"Open");if(!b.status.contains("protected"))return fail("Active document");
+    b.switching=true;b.window->closeButtonPressed();b.waitForExport();b.switching=false;
+    if(b.request!=Bridge::Request::idle)return fail("Reentrant close");
+    b.show();b.window->closeButtonPressed();b.show();
+    if(b.request!=Bridge::Request::idle||b.playlist)return fail("Reopen before first export tick");
+    b.recording=true;b.prepareExport(*panel);pump(165);
+    if(b.job||ui.find("Render WAV")->isEnabled())return fail("Recording button safety");
+    b.recording=false;b.setNonRealtime(true);b.prepareExport(*panel);pump(165);
+    if(b.job||ui.find("Render WAV")->isEnabled())return fail("Offline button safety");
+    b.setNonRealtime(false);
     b.window->closeButtonPressed();
     if(process()||b.route!=Route::input)return fail("Closed editor");
+    if(b.request!=Bridge::Request::waiting)return fail("Close did not queue export");
+    b.timerCallback();
+    if(!b.playlist||!b.playlist->isVisible()||!b.playlist->isAlwaysOnTop()||b.job||
+       b.request!=Bridge::Request::folder)return fail("Missing fallback folder picker");
+    ui.os.choice=File();
+    auto* choose=dynamic_cast<Button*>(b.playlist->getChildComponent(2));
+    if(!choose||!choose->isVisible())return fail("Choose folder unavailable");
+    choose->onClick();
+    if(b.rendering||!b.playlist->isVisible())return fail("Cancelled folder prompt");
+    ui.os.defer=true;choose->onClick();ui.os.defer=false;
+    b.show();
+    ui.os.reply(file.getFile().getParentDirectory());
+    if(b.rendering||b.playlist->isVisible()||b.request!=Bridge::Request::idle||b.renderFolder!=File())
+        return fail("Late folder selection");
+    b.renderOnClose=false;
+    b.window->closeButtonPressed();b.timerCallback();
+    if(b.rendering||b.request!=Bridge::Request::idle||b.playlist->isVisible())return fail("Render on close disabled");
+    b.renderOnClose=true;
     b.session->transport.seek(0);b.session->transport.start();
     if(!process()||b.route!=Route::local)return fail("Solo without editor");
     b.session->transport.stop();
     b.chooseEditor(Tool::vovious);
-    ui.os.choice=b.module();ui.invoke("Locate");
+    ui.os.choice=b.module();ui.invoke("Locate");ui.os.choice=File();
     b.prepareExport(*panel);
     if(b.rendering)return fail("Missing render folder");
     ui.os.choice=file.getFile().getParentDirectory();
@@ -397,6 +433,93 @@ static int playbackIntegration(){
     if(b.outputReady())return fail("Stale output revision");
     b.output=exported;b.timerCallback();
     if(b.output!=File()||!exported.existsAsFile())return fail("Keep previous WAV");
+    {
+        const auto base=file.getFile().getSiblingFile("Virgil-"+Uuid().toString());
+        struct Cleanup {File file;~Cleanup(){file.deleteRecursively();}} cleanup{base};
+        const auto audio=base.getChildFile("First/Audio");
+        const auto other=base.getChildFile("Second/Audio");
+        ui.os.projectFolder=audio;
+        ui.invoke("Project Audio");
+        auto close=[&]{
+            b.show();
+            b.window->closeButtonPressed();
+            b.window->closeButtonPressed();
+            b.timerCallback();
+        };
+        auto finish=[&]{
+            for(int i=0;i<1000&&b.rendering;++i)b.timerCallback();
+            return b.outputReady()&&b.playlist->isVisible()&&b.playlist->isAlwaysOnTop();
+        };
+        auto count=[&]{return audio.getNumberOfChildFiles(File::findFiles,"*.wav");};
+        b.running=true;close();
+        if(b.job||!b.playlist->isVisible()||b.request!=Bridge::Request::waiting)return fail("Wait for FL");
+        auto* cancel=dynamic_cast<Button*>(b.playlist->getChildComponent(0));
+        cancel->onClick();
+        b.running=false;b.timerCallback();
+        if(b.request!=Bridge::Request::idle||b.job||audio.exists())return fail("Cancel queued render");
+        b.recording=true;close();b.recording=false;
+        b.setNonRealtime(true);b.timerCallback();b.setNonRealtime(false);
+        b.session->updates->busy=true;b.timerCallback();b.session->updates->busy=false;
+        b.audio.run([&]{b.timerCallback();});
+        if(b.job||audio.exists())return fail("Unsafe queued export");
+        b.timerCallback();
+        if(!b.job||!finish()||b.output.getParentDirectory()!=audio||count()!=1||b.cache.hasProperty("renderFolder")||
+           b.cache["lastProjectWav"].toString()!=b.output.getFileName()||!project::knownRender(audio,b.lastProjectWav))
+            return fail("Automatic project Audio");
+        auto first=b.output;
+        close();
+        if(b.job||b.output!=first||count()!=1||!b.playlist->isVisible())return fail("Duplicate unchanged render");
+        ui.os.acceptDrag=false;ui.drag->beginDrag(*ui.drag);
+        if(!b.playlist->isVisible())return fail("Lost failed drag");
+        ui.os.acceptDrag=true;ui.drag->beginDrag(*ui.drag);
+        if(b.playlist->isVisible()||!first.existsAsFile())return fail("Drag did not hide pad");
+        ++b.session->updates->revision;
+        close();
+        if(!finish()||b.output==first||!first.existsAsFile()||count()!=2)return fail("Revision did not create new WAV");
+        ui.os.projectFolder=other;
+        close();
+        if(!b.job)return fail("Save As did not redirect");
+        ui.os.projectFolder=audio;
+        if(finish()||other.getNumberOfChildFiles(File::findFilesAndDirectories,"*")!=0)return fail("Save As during export");
+        for(int mode=0;mode<2;++mode){
+            close();
+            if(!b.job)return fail("Expected queued job");
+            if(mode==0)b.recording=true;else b.setNonRealtime(true);
+            b.timerCallback();b.recording=false;b.setNonRealtime(false);
+            if(b.job||b.output!=File()||count()!=2)return fail("Unsafe automatic publish");
+        }
+        ui.os.projectFolder=File();
+        close();
+        if(b.request!=Bridge::Request::folder||!choose->isVisible())return fail("Unknown project");
+        ui.os.projectFolder=base.getChildFile("blocked");
+        if(ui.os.projectFolder.create().failed())return fail("Blocked folder fixture");
+        close();
+        if(b.job||!choose->isVisible()||b.request!=Bridge::Request::folder)return fail("Retry failed creation");
+        ui.os.projectFolder=File();
+        ui.os.choice=other;choose->onClick();
+        if(!b.job||!finish()||b.output.getParentDirectory()!=other||!b.folderChosen)return fail("Choose from pad");
+        b.renderFolder=base.getChildFile("gone");
+        if(b.destinationFor(true)!=File())return fail("Missing custom folder");
+        b.renderFolder=File("C:\\");
+        if(b.destinationFor(true)!=File())return fail("Invalid custom root");
+        b.renderFolder=other;ui.os.projectFolder=other;b.folderChosen=false;
+        if(b.destinationFor(true)!=other)return fail("Confirmed project directory");
+        ui.os.projectFolder=File();
+        b.folderChosen=false;close();
+        if(b.job||b.request!=Bridge::Request::folder)return fail("Unconfirmed custom folder from state");
+        ui.invoke("Render folder");
+        if(b.job||!b.folderChosen||b.request!=Bridge::Request::idle)return fail("Confirm existing folder and reuse");
+        b.folderChosen=false;close();
+        ui.os.projectFolder=audio;ui.invoke("Project Audio");b.timerCallback();
+        if(!b.job||!finish()||count()!=3)return fail("Retry automatic project");
+        auto lost=b.output;
+        if(!lost.deleteFile())return fail("Remove disposable export");
+        close();
+        if(!b.job||!finish()||b.output==lost||count()!=3)return fail("Recover missing WAV on close");
+        b.clearOutput();
+        b.renderFolder=file.getFile().getParentDirectory();b.folderChosen=true;
+        puts("PASS  close, wait, cancel, retry, reuse, revised audio, project change, floating drag");
+    }
     b.prepareToPlay(44100,512);
     if(process()!=0||b.route!=Route::waiting)return fail("Waiting for rate");
     if(b.ready())return fail("Stale renderer");

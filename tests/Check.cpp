@@ -63,6 +63,7 @@ static bool testEditorState(){
 #include "LinkTests.h"
 #include "SpaceTests.h"
 #include "AutoFLTests.h"
+#include "ProjectTests.h"
 #include "SetupTests.h"
 #include "BridgeTests.h"
 #include "DropTests.h"
@@ -72,7 +73,7 @@ static int core(){
     if(importTests())return 1;
     if(!testEditorState()||!checkArchiveBounds())return fail("Editor state or archive bounds");
     if(validationTests()||rateBoundaries()||transportTests()||linkTests()||playbackTests()||exportTests()||bridgeTests()||dropTests()||panelTests())return 1;
-    if(autoTests()||setupTests()||spaceTests())return 1;
+    if(autoTests()||setupTests()||spaceTests()||projectTests())return 1;
     TemporaryFile file(".wav");
     auto clip=std::make_shared<Clip>();
     auto err=marker(*clip,file.getFile());

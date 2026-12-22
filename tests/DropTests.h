@@ -76,6 +76,17 @@ static int dropTests(){
     if(!playlistButton||playlistButton->isEnabled())return fail("Preparing playlist");
     pad.update("voice.wav",100);pad.paint(g);
     if(!playlistButton->isEnabled())return fail("Ready playlist");
+    pad.notice("Waiting for Stop",false);pad.paint(g);
+    if(!playlistButton->isVisible()||playlistButton->isEnabled())return fail("Premature drag");
+    pad.notice("Choose a local folder",true);pad.paint(g);
+    auto* select=dynamic_cast<Button*>(pad.getChildComponent(2));
+    if(!select||!select->isVisible()||playlistButton->isVisible())return fail("Folder prompt");
+    select->onClick();
+    pad.update("fresh.wav",100);
+    if(select->isVisible()||!playlistButton->isVisible()||!playlistButton->isEnabled())
+        return fail("Restore drag after folder prompt");
+    pad.mouseDown(down.getEventRelativeTo(&pad));
+    pad.mouseDrag(move.getEventRelativeTo(&pad));
     auto* playlistClose=dynamic_cast<Button*>(pad.getChildComponent(0));
     if(!playlistClose||!playlistClose->onClick)return fail("Playlist close button");
     playlistClose->onClick();

@@ -39,12 +39,14 @@ FL Studio sends the entire source file. To edit just a trimmed phrase, choose **
 
 Controlling FL Studio from Vovious requires Windows MIDI Services with loopback support. To hear the vocal alone, stop playback in FL Studio and click **Play solo** in VIRGIL.
 
-In **0.9.1**, press **Space** in Vovious to play or pause the song with **Link FL** enabled, or just the vocal with it disabled. To reopen the editor with your current edits, stop playback in FL Studio and click **Reconnect** in VIRGIL.
+Press **Space** in Vovious to play or pause the song with **Link FL** enabled, or just the vocal with it disabled. To reopen the editor with your current edits, stop playback in FL Studio and click **Reconnect** in VIRGIL.
 
 ## Save your work
 
 - **Save in the project** — Click **Save edits**, wait for **Edits captured**, then save the FLP. Keep the source file in place. Click **Connect** when you reopen the project.
-- **Export a WAV** — Stop playback in FL Studio, choose your project folder under **Render folder**, and click **Render WAV**. Use **Drag to Playlist** to drop the WAV onto an empty track, mute the original clip, and turn off **Edit**.
+- **Export a WAV** — Close Vovious or Melodyne and stop FL Studio playback. **Render on close** is enabled by default in **0.10.0**. Press **F5** and drag the green **Drag to Playlist** button from the floating window onto an empty track. Mute the original clip and turn off **Edit**.
+
+**Project Audio** saves WAVs in the `Audio` folder next to the FLP. If VIRGIL cannot identify the folder, click **Choose folder** in the floating window. To export manually, disable **Render on close** and click **Render WAV**.
 
 The installer includes a detailed guide in Russian at `C:\Program Files\VIRGIL\Guide-RU.txt`.
 

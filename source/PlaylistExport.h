@@ -78,16 +78,20 @@ struct PlaylistDrag final : TextButton {
 // Owned by the processor, so F5 can hide the mixer without losing the handle.
 class PlaylistPad final : public Component {
     TextButton close{"X"};
+    TextButton choose{"Choose folder"};
     ComponentDragger mover;
-    String title;
+    String title,detail;
     PlaylistDrag drag;
 public:
+    std::function<void()> dismiss,selectFolder;
     explicit PlaylistPad(std::function<void(Component&)> start){
         setName("VIRGIL / Playlist");setOpaque(true);setSize(356,126);
         addAndMakeVisible(close);close.setBounds(314,7,33,25);
-        close.onClick=[this]{setVisible(false);};
+        close.onClick=[this]{setVisible(false);if(dismiss)dismiss();};
         addAndMakeVisible(drag);drag.setBounds(12,61,332,38);
         drag.beginDrag=std::move(start);
+        addChildComponent(choose);choose.setBounds(drag.getBounds());
+        choose.onClick=[this]{if(selectFolder)selectFolder();};
         setAlwaysOnTop(true);
         addToDesktop(ComponentPeer::windowIsTemporary|ComponentPeer::windowIgnoresKeyPresses);
     }
@@ -101,8 +105,17 @@ public:
     }
     void update(String file,int percentage){
         title=std::move(file);
+        choose.setVisible(false);drag.setVisible(true);
         drag.setEnabled(percentage==100);
         drag.setButtonText(percentage==100?"Drag to Playlist":"Preparing WAV   "+String(percentage)+"%");
+        detail=drag.isEnabled()?"F5   /   Drag the green button onto a free track":"Keep FL stopped while preparing the audio";
+        repaint();
+    }
+    void notice(String message,bool needFolder){
+        title=std::move(message);
+        drag.setEnabled(false);drag.setButtonText("Waiting to render");
+        choose.setVisible(needFolder);drag.setVisible(!needFolder);
+        detail=needFolder?"Select a local folder to render this WAV":"Close this panel to cancel";
         repaint();
     }
     void mouseDown(const MouseEvent& e)override{mover.startDraggingComponent(this,e);}
@@ -112,7 +125,7 @@ public:
         g.setColour(Colour(0xff78eed1));g.drawText("V I R G I L    /    PLAYLIST",14,7,290,25,Justification::centredLeft);
         g.setColour(Colours::white);g.drawText(title,14,32,328,24,Justification::centredLeft,true);
         g.setColour(Colour(0xffc2cdd8));g.setFont(FontOptions(13.f));
-        g.drawText(drag.isEnabled()?"F5   /   Drag the green button onto a free track":"Keep FL stopped while preparing the audio",8,100,340,23,Justification::centred);
+        g.drawText(detail,8,100,340,23,Justification::centred);
     }
 };
 }

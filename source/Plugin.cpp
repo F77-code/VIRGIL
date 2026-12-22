@@ -7,7 +7,8 @@ class Panel final : public AudioProcessorEditor, public ClipTarget,private Timer
     PlaylistDrag drag;
     TextButton local{"Play solo"},destination{"Render folder"},link{"Link FL"};
     TextButton ports{"Create ports"},receiveFL{"Receive FL"},reconnect{"Reconnect"};
-    ToggleButton autoConnect{"Auto-connect"},autoFL{"Auto FL"};
+    ToggleButton autoConnect{"Auto-connect"},autoFL{"Auto FL"},onClose{"Render on close"};
+    TextButton projectAudio{"Project Audio"};
     TextEditor seconds;
     std::unique_ptr<FileChooser> picker;
     TextButton drop{"Drop pad"},vovious{"Vovious"},melodyne{"Melodyne"};
@@ -27,22 +28,6 @@ class Panel final : public AudioProcessorEditor, public ClipTarget,private Timer
                     if(!f.getFileName().equalsIgnoreCase(fileOf(target))){safe->p.status="Choose "+fileOf(target);return;}
                     safe->p.module()=f;safe->p.status=nameOf(target)+" located. Click Connect.";
                 } else safe->p.load(f,"Open");
-            });
-    }
-    void chooseFolder(bool renderAfter){
-        const auto initial=p.renderFolder.isDirectory()?p.renderFolder:File::getSpecialLocation(File::userDocumentsDirectory);
-        picker=std::make_unique<FileChooser>("Choose a project folder for rendered WAVs",initial);
-        p.desktop->browse(*picker,FileBrowserComponent::openMode|FileBrowserComponent::canSelectDirectories,
-            [safe=Component::SafePointer<Panel>(this),source=p.clip,renderAfter](File f){
-                if(!safe||!f.isDirectory())return;
-                auto& bridge=safe->p;
-                if(source!=bridge.clip||bridge.unavailable())return;
-                if(ClipTarget::localPath(f.getFullPathName()).isEmpty()){
-                    bridge.status="Choose a local folder.";return;
-                }
-                bridge.renderFolder=f;bridge.remember();
-                bridge.status="Render folder updated. Save your FL project.";
-                if(renderAfter)bridge.prepareExport(*safe);
             });
     }
     void pin(double start){
@@ -84,7 +69,7 @@ class Panel final : public AudioProcessorEditor, public ClipTarget,private Timer
         const bool ready=p.ready();
         edit.setEnabled(ready&&p.anchorSeconds>=0);
         edit.setButtonText(p.preview?"Original":"Edit");
-        save.setEnabled(ready);render.setEnabled(ready&&!p.running);
+        save.setEnabled(ready);render.setEnabled(ready&&!p.running&&!p.recording&&!p.isNonRealtime());
         local.setEnabled(ready&&!p.running);
         local.setButtonText(s&&s->transport.requested()?"Stop solo":"Play solo");
         link.setEnabled(p.linked()||(ready&&p.anchorSeconds>=0));
@@ -94,6 +79,10 @@ class Panel final : public AudioProcessorEditor, public ClipTarget,private Timer
         autoFL.setToggleState(p.automatic.enabled(),dontSendNotification);
         autoFL.setEnabled(p.automatic.prefs!=nullptr);
         destination.setEnabled(!p.unavailable());
+        projectAudio.setEnabled(!p.unavailable());
+        projectAudio.setToggleState(p.renderFolder==File(),dontSendNotification);
+        onClose.setToggleState(p.renderOnClose,dontSendNotification);
+        onClose.setEnabled(!p.unavailable());
         autoConnect.setToggleState(p.autoConnect,dontSendNotification);
         autoConnect.setEnabled(!p.protectedSource());
         render.setButtonText(p.job?String(p.job->percent())+"%":"Render WAV");
@@ -103,17 +92,17 @@ public:
     explicit Panel(Bridge& processor):AudioProcessorEditor(processor),p(processor){
         changed=[this]{repaint();};
         receive=[this](const StringArray& files,String method){p.receiveDrop(files,method);};
-        setSize(720,454);
+        setSize(720,478);
         open.setExplicitFocusOrder(1);
         connect.setExplicitFocusOrder(2);
         local.setExplicitFocusOrder(3);
-        for(TextButton* b:std::array<TextButton*,19>{&receiveFL,&ports,&link,&local,&destination,&vovious,&melodyne,&drop,&open,&locate,&reconnect,&connect,&set,&edit,&save,&render,&drag,&folder,&report}){
+        for(TextButton* b:std::array<TextButton*,20>{&receiveFL,&ports,&link,&local,&destination,&projectAudio,&vovious,&melodyne,&drop,&open,&locate,&reconnect,&connect,&set,&edit,&save,&render,&drag,&folder,&report}){
             addAndMakeVisible(b);
             bool strong=b==&connect||b==&drop||b==&drag||b==&save;
             b->setColour(TextButton::buttonColourId,strong?mint:Colour(0xff303b48));
             b->setColour(TextButton::textColourOffId,strong?base:Colours::white);
         }
-        for(auto* b:{&vovious,&melodyne,&link,&receiveFL}){
+        for(auto* b:{&vovious,&melodyne,&link,&receiveFL,&projectAudio}){
             b->setColour(TextButton::buttonOnColourId,mint);
             b->setColour(TextButton::textColourOnId,base);
         }
@@ -141,16 +130,28 @@ public:
         set.setBounds(219,210,94,33);edit.setBounds(321,210,90,33);save.setBounds(419,210,107,33);
         local.setBounds(535,210,90,33);
         report.setBounds(633,210,67,33);
-        addAndMakeVisible(autoConnect);autoConnect.setBounds(16,292,140,34);
+        addAndMakeVisible(autoConnect);autoConnect.setBounds(16,286,140,34);
         autoConnect.onClick=[this]{p.autoConnect=autoConnect.getToggleState();p.remember();};
-        destination.setBounds(164,292,127,33);
-        destination.onClick=[this]{chooseFolder(false);};
-        link.setBounds(16,405,115,33);
+        addAndMakeVisible(onClose);onClose.setBounds(164,286,181,34);
+        onClose.onClick=[this]{
+            p.renderOnClose=onClose.getToggleState();
+            if(!p.renderOnClose)p.cancelRequest();
+            p.remember();
+        };
+        projectAudio.setBounds(362,286,159,33);
+        projectAudio.onClick=[this]{
+            p.renderFolder=File();p.folderChosen=false;p.remember();
+            p.status="Using Audio next to the open FLP when the path can be verified.";
+            if(p.request==Bridge::Request::folder)p.request=Bridge::Request::waiting;
+        };
+        destination.setBounds(529,286,171,33);
+        destination.onClick=[this]{p.chooseFolder(*this,false);};
+        link.setBounds(16,429,115,33);
         link.onClick=[this]{p.toggleLink();};
         addAndMakeVisible(autoFL);
-        autoFL.setBounds(140,405,93,33);
+        autoFL.setBounds(140,429,93,33);
         autoFL.onClick=[this]{p.setAutoFL(autoFL.getToggleState());};
-        ports.setBounds(588,405,112,33);
+        ports.setBounds(588,429,112,33);
         ports.onClick=[this]{
             p.status=p.outbound.setup()?"F10 > MIDI > Refresh device list. Enable VIRGIL FL with VIRGIL Transport.":
                 "Could not create ports. Check Windows MIDI Services or use local playback.";
@@ -160,7 +161,7 @@ public:
             auto& t=p.session->transport;
             if(t.requested())t.stop();else t.start();
         };
-        render.setBounds(362,361,106,35);drag.setBounds(476,361,141,35);folder.setBounds(625,361,75,35);
+        render.setBounds(362,385,106,35);drag.setBounds(476,385,141,35);folder.setBounds(625,385,75,35);
         open.onClick=[this]{choose(false);};locate.onClick=[this]{choose(true);};
         connect.onClick=[this]{p.connect();};set.onClick=[this]{pin(legacyAnchor(p.position.load(),p.sampleRate.load()));};
         edit.onClick=[this]{
@@ -170,10 +171,7 @@ public:
         save.onClick=[this]{
             p.status=p.snapshot()?"Edits captured. Save your FL project.":"Could not capture edits. Keep the editor open.";
         };
-        render.onClick=[this]{
-            if(p.renderFolder.isDirectory())p.prepareExport(*this);
-            else chooseFolder(true);
-        };
+        render.onClick=[this]{p.prepareExport(*this);};
         drag.beginDrag=[this](Component& source){p.dragOutput(source);};
         drag.clicked=[this]{if(p.outputReady())p.showPlaylist(*this);};
         folder.onClick=[this]{if(p.outputReady())p.desktop->reveal(p.output);};
@@ -218,9 +216,9 @@ public:
               !p.automatic.enabled()?"Auto FL remembers receive and link for all projects":
               p.automatic.paused?"Auto link paused. Click Link FL to reconnect.":
               "Auto receive  /  Set Song start to link Vovious",
-              235,409,348,14,p.linked()?mint:muted);
+              235,433,348,14,p.linked()?mint:muted);
         label(p.status,20,255,677,15,Colours::white);
-        label(p.renderFolder==File()?"Choose a project folder on first render":p.renderFolder.getFullPathName(),303,297,395,14,muted);
+        label(p.renderFolder==File()?"WAV destination   /   Audio next to the open FLP":p.renderFolder.getFullPathName(),20,324,680,14,muted);
         auto mode=[this]()->String{
             if(!p.session)return "Input";
             if(p.rendering)return "Exporting WAV";
@@ -236,9 +234,9 @@ public:
                 default:return "Input";
             }
         };
-        label(mode(),20,331,330,15,mint);
-        if(p.session)label("Audio blocks   Stop "+String(p.stoppedBlocks.load())+"   Play "+String(p.songBlocks.load())+"   Signal "+String(p.audibleBlocks.load()),351,331,348,13,muted);
-        label(String(p.session?(p.session->updates->busy?"Analyzing":"ARA bound"):"Input")+"   /   "+String(p.clip?p.clip->reads.load():0)+" reads   /   FL "+String((int)p.sampleRate.load())+" Hz",20,366,330,14,muted);
+        label(mode(),20,355,330,15,mint);
+        if(p.session)label("Audio blocks   Stop "+String(p.stoppedBlocks.load())+"   Play "+String(p.songBlocks.load())+"   Signal "+String(p.audibleBlocks.load()),351,355,348,13,muted);
+        label(String(p.session?(p.session->updates->busy?"Analyzing":"ARA bound"):"Input")+"   /   "+String(p.clip?p.clip->reads.load():0)+" reads   /   FL "+String((int)p.sampleRate.load())+" Hz",20,390,330,14,muted);
     }
 };
 AudioProcessorEditor* Bridge::createEditor(){return new Panel(*this);}

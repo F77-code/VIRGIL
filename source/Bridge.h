@@ -7,6 +7,7 @@
 #include "WindowsImport.h"
 #include "AutoFL.h"
 #include "WindowsSpace.h"
+#include "WindowsProject.h"
 namespace virgil {
 // Keep OS dialogs, clipboard and file transfers separate from editor decisions.
 struct DesktopActions {
@@ -16,6 +17,9 @@ struct DesktopActions {
     }
     virtual void copy(String text){SystemClipboard::copyTextToClipboard(text);}
     virtual void reveal(File file){file.revealToUser();}
+    virtual File projectAudio(const File& source,const String& previous,File* suggestion=nullptr){
+        return project::audioFolder(source,previous,suggestion);
+    }
     virtual bool drag(File file,Component& source){
         return DragAndDropContainer::performExternalDragDropOfFiles({file.getFullPathName()},false,&source);
     }
@@ -120,6 +124,12 @@ struct Bridge final : AudioProcessor, private Timer {
     std::atomic<bool> loading{false}, editorShown{false};
     std::atomic<uint64_t> stoppedBlocks{0}, songBlocks{0}, audibleBlocks{0};
     File renderFolder;
+    String lastProjectWav;
+    // An empty override means "follow the current project", never a cached path.
+    bool renderOnClose=true,folderChosen=false;
+    enum class Request {idle,waiting,folder};
+    Request request=Request::idle;
+    std::unique_ptr<FileChooser> folderPicker;
     bool autoConnect=false;
     String status="Drop one WAV here or choose Open WAV", origin;
     File output;
@@ -128,7 +138,7 @@ struct Bridge final : AudioProcessor, private Timer {
     bool advancing=false;
     void clearOutput(){
         output=File();
-        if(playlist)playlist->setVisible(false);
+        if(playlist&&request==Request::idle)playlist->setVisible(false);
     }
     bool hasPending(){
         std::lock_guard lock(stateMutex);
@@ -213,14 +223,18 @@ struct Bridge final : AudioProcessor, private Timer {
             setUsingNativeTitleBar(true);
         }
         void closeButtonPressed()override{
+            if(!owner.editorShown)return;
             owner.editorShown=false;
             owner.session->transport.stop();
             owner.session->transport.link.reset(owner.linked());
             setVisible(false);
+            if(owner.renderOnClose&&!owner.unavailable())
+                owner.request=Request::waiting;
         }
     };
     std::unique_ptr<Window> window;
     void closeSession(){
+        cancelRequest();
         preview=false;editorShown=false;
         unlinkFL();
         // All normal transitions already own the suspended gate. The host
@@ -275,6 +289,8 @@ struct Bridge final : AudioProcessor, private Timer {
         }
         editors.write(v);
         if(renderFolder!=File())v.setProperty("renderFolder",renderFolder.getFullPathName(),nullptr);
+        if(lastProjectWav.isNotEmpty())v.setProperty("lastProjectWav",lastProjectWav,nullptr);
+        v.setProperty("renderOnClose",renderOnClose,nullptr);
         v.setProperty("autoConnect",autoConnect,nullptr);
         std::lock_guard lock(stateMutex);
         if(!pending.isValid())cache=v;
@@ -329,6 +345,9 @@ struct Bridge final : AudioProcessor, private Timer {
             {std::lock_guard lock(stateMutex);loading=pending.isValid();}
             const auto savedFolder=ClipTarget::localPath(v["renderFolder"].toString());
             renderFolder=savedFolder.isEmpty()?File():File(savedFolder);
+            lastProjectWav=v["lastProjectWav"].toString();
+            folderChosen=false;
+            renderOnClose=bool(v.getProperty("renderOnClose",true));
             autoConnect=bool(v.getProperty("autoConnect",false));
             invalidState=!editors.read(v);
             if(invalidState){status="Unknown editor state. Archive protected.";return;}
@@ -368,9 +387,10 @@ struct Bridge final : AudioProcessor, private Timer {
                 seenRevision=session->updates->revision;
                 if(output!=File()){
                     clearOutput();
-                    status="Editor changed. Click Render WAV to update the file.";
+                    status="Editor changed. Render again to update the WAV.";
                 }
             }
+            if(request==Request::waiting)waitForExport();
         }
     }
     bool rendering=false,restoring=false;
@@ -391,6 +411,7 @@ struct Bridge final : AudioProcessor, private Timer {
         }
     }
     void showPad(Component& editor){
+        cancelRequest();
         if(playlist)playlist->setVisible(false);
         if(!pad)pad=std::make_unique<DropPad>([this](const StringArray& files,String method){
             receiveDrop(files,method);
@@ -411,6 +432,8 @@ struct Bridge final : AudioProcessor, private Timer {
     }
     void show(){
         if(!session)return;
+        cancelRequest();
+        if(playlist)playlist->setVisible(false);
         if(!window){
             auto* view=session->instance->createEditorIfNeeded();
             if(!view){status=name()+" did not provide an editor";return;}
@@ -472,10 +495,56 @@ struct Bridge final : AudioProcessor, private Timer {
         if(hz!=clip->rate)status+="  "+String(int(clip->rate))+" -> "+String(int(hz))+" Hz";
         remember();show();
     }
+    void ensurePlaylist(){
+        if(pad)pad->setVisible(false);
+        if(playlist)return;
+        playlist=std::make_unique<PlaylistPad>([this](Component& source){dragOutput(source);});
+        playlist->dismiss=[this]{cancelRequest();};
+        playlist->selectFolder=[this]{chooseFolder(*playlist,true);};
+    }
+    void cancelRequest(){
+        if(request==Request::idle)return;
+        request=Request::idle;
+        if(playlist)playlist->setVisible(false);
+    }
+    void chooseFolder(Component& panel,bool renderAfter){
+        File initial=renderFolder;
+        if(initial==File()&&clip)desktop->projectAudio(clip->file,lastProjectWav,&initial);
+        if(!initial.isDirectory())initial=File::getSpecialLocation(File::userDocumentsDirectory);
+        folderPicker=std::make_unique<FileChooser>("Choose a local folder for rendered WAVs",initial);
+        desktop->browse(*folderPicker,FileBrowserComponent::openMode|FileBrowserComponent::canSelectDirectories,
+            [this,safe=Component::SafePointer<Component>(&panel),source=clip,renderAfter](File f){
+                if(!safe||!f.isDirectory()||source!=clip||unavailable())return;
+                if(safe.getComponent()==playlist.get()&&request!=Request::folder)return;
+                if(!project::localDisk(f)){status="Choose a local folder.";return;}
+                renderFolder=f;folderChosen=true;remember();
+                status="Render folder updated. Save your FL project.";
+                if(renderAfter||request==Request::folder){
+                    request=Request::waiting;
+                    waitForExport();
+                }
+            });
+    }
+    void waitForExport(){
+        if(!session||!window||unavailable())return;
+        if(!ready()||running||recording||isNonRealtime()){
+            ensurePlaylist();
+            status=running||recording||isNonRealtime()?"Stop FL to render the vocal.":"Waiting for analysis and audio settings.";
+            playlist->notice(status,false);
+            if(!playlist->isVisible())playlist->show(*window);
+            return;
+        }
+        prepareExport(*window,true);
+    }
+    void offerFolder(Component& panel){
+        request=Request::folder;
+        ensurePlaylist();
+        playlist->notice(status,true);
+        playlist->show(panel);
+    }
     void showPlaylist(Component& panel){
         if(!job&&output==File())return;
-        if(pad)pad->setVisible(false);
-        if(!playlist)playlist=std::make_unique<PlaylistPad>([this](Component& source){dragOutput(source);});
+        ensurePlaylist();
         if(job)playlist->update(clip->file.getFileName(),jmin(99,job->percent()));
         else playlist->update(output.getFileName(),100);
         playlist->show(panel);
@@ -491,9 +560,10 @@ struct Bridge final : AudioProcessor, private Timer {
     }
     void dragOutput(Component& source){
         if(!outputReady())return;
-        if(desktop->drag(output,source))
+        if(desktop->drag(output,source)){
+            if(playlist)playlist->setVisible(false);
             status="Drop on a free track. Mute the source after placing the new clip.";
-        else status="Could not start drag. Use Folder to drag the WAV manually.";
+        }else status="Could not start drag. Use Folder to drag the WAV manually.";
     }
     void endExport(String message){
         job.reset();
@@ -502,11 +572,32 @@ struct Bridge final : AudioProcessor, private Timer {
         if(output==File()&&playlist)playlist->setVisible(false);
         status=std::move(message);
     }
-    void prepareExport(Component& panel){
+    File destinationFor(bool queued){
+        if(renderFolder==File())return desktop->projectAudio(clip->file,lastProjectWav);
+        if(!project::localDisk(renderFolder)||!renderFolder.isDirectory())return {};
+        // An absolute path from a restored preset needs user confirmation
+        // before automatic writes unless it matches the current project.
+        if(queued&&!folderChosen&&renderFolder!=desktop->projectAudio(clip->file,lastProjectWav))return {};
+        return renderFolder;
+    }
+    void prepareExport(Component& panel,bool queued=false){
         if(!session||unavailable())return;
-        if(running){status="Stop FL before rendering.";return;}
-        if(!renderFolder.isDirectory()){status="Choose an available render folder.";return;}
+        if(running||recording||isNonRealtime()){status="Stop FL before rendering.";return;}
+        const auto folder=destinationFor(queued);
+        if(folder==File()){
+            status=renderFolder==File()?"Cannot identify the FLP folder.":"Confirm the custom render folder.";
+            if(queued)offerFolder(panel);
+            else chooseFolder(panel,true);
+            return;
+        }
+        if(queued&&output.getParentDirectory()==folder&&outputReady()){
+            request=Request::idle;
+            showPlaylist(panel);
+            status="WAV unchanged. Drag to Playlist.";
+            return;
+        }
         if(!audio.trySuspend()){status="Audio is busy. Click Render WAV again.";return;}
+        request=Request::idle;
         rendering=true;preview=false;
         unlinkFL();
         session->transport.cancel();
@@ -514,8 +605,12 @@ struct Bridge final : AudioProcessor, private Timer {
         if(session->updates->busy||session->renderRate!=sampleRate.load())
             return endExport("Wait for analysis and FL audio settings, then try again.");
         auto next=std::make_unique<PlaylistExport>();
-        auto err=next->begin(renderFolder,clip->file,session->renderRate,session->renderFrames,session->updates->revision);
-        if(err.isNotEmpty())return endExport(err);
+        auto err=next->begin(folder,clip->file,session->renderRate,session->renderFrames,session->updates->revision);
+        if(err.isNotEmpty()){
+            endExport(err);
+            if(queued)offerFolder(panel);
+            return;
+        }
         clearOutput();
         job=std::move(next);
         status="Preparing WAV for Playlist. Keep FL stopped.";
@@ -524,7 +619,8 @@ struct Bridge final : AudioProcessor, private Timer {
     }
     bool exportCurrent(){
         session->document->getDocumentController().notifyModelUpdates();
-        return !hasPending()&&!running&&!session->updates->busy&&job->matches(sampleRate.load(),session->updates->revision);
+        return !hasPending()&&!running&&!recording&&!isNonRealtime()&&!session->updates->busy&&
+               job->matches(sampleRate.load(),session->updates->revision);
     }
     void advanceExport(){
         ScopedValueSetter<bool> guard(advancing,true);
@@ -539,8 +635,14 @@ struct Bridge final : AudioProcessor, private Timer {
             return;
         }
         if(!exportCurrent())return endExport(retry);
+        if(renderFolder==File()&&job->destination().getParentDirectory()!=desktop->projectAudio(clip->file,lastProjectWav))
+            return endExport("Project folder changed. Render again in the current project.");
         output=job->finish();
         if(output==File())return endExport("Could not finish WAV. Check the render folder.");
+        if(output.getParentDirectory().getFileName().equalsIgnoreCase("Audio")){
+            lastProjectWav=output.getFileName();
+            remember();
+        }
         seenRevision=session->updates->revision;
         if(playlist)playlist->update(output.getFileName(),100);
         endExport("WAV ready. F5, then drag the green button to Playlist. Save your FL project.");

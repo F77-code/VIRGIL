@@ -3,7 +3,8 @@
 
 namespace virgil {
 struct TestDesktop final : DesktopActions {
-    File choice, revealed, dragged;
+    File choice, revealed, dragged, projectFolder;
+    File projectAudio(const File&,const String&,File*)override{return projectFolder;}
     String copied;
     bool defer=false, acceptDrag=false;
     std::function<void(File)> reply;
@@ -105,6 +106,16 @@ static int panelTests(){
     if(!b.clip||b.renderFolder!=File())return fail("Stale folder picker");
     ui.os.choice=folder;
     ui.invoke("Render folder");if(b.renderFolder!=folder)return fail("Folder selection");
+    auto* automatic=ui.find("Render on close");
+    if(!automatic||!b.renderOnClose||!b.folderChosen)return fail("Render defaults");
+    automatic->setToggleState(false,dontSendNotification);
+    ui.invoke("Render on close");
+    if(b.renderOnClose||bool(b.cache["renderOnClose"]))return fail("Manual export setting");
+    automatic->setToggleState(true,dontSendNotification);
+    ui.invoke("Render on close");
+    if(!b.renderOnClose)return fail("Enable close export");
+    if(!ui.invoke("Project Audio")||b.renderFolder!=File()||b.folderChosen||
+       b.cache.hasProperty("renderFolder"))return fail("Return to automatic folder");
     ui.invoke("Render folder");
     ui.invoke("Connect");if(b.session||!b.status.contains("Waiting"))return fail("Waiting for rate");
     b.prepareToPlay(48000,512);ui.invoke("Connect");
