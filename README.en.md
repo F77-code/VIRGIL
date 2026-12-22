@@ -39,6 +39,8 @@ FL Studio sends the entire source file. To edit just a trimmed phrase, choose **
 
 Controlling FL Studio from Vovious requires Windows MIDI Services with loopback support. To hear the vocal alone, stop playback in FL Studio and click **Play solo** in VIRGIL.
 
+In **0.9.1**, press **Space** in Vovious to play or pause the song with **Link FL** enabled, or just the vocal with it disabled. To reopen the editor with your current edits, stop playback in FL Studio and click **Reconnect** in VIRGIL.
+
 ## Save your work
 
 - **Save in the project** — Click **Save edits**, wait for **Edits captured**, then save the FLP. Keep the source file in place. Click **Connect** when you reopen the project.

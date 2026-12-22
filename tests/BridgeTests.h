@@ -166,6 +166,30 @@ static int playbackIntegration(){
     };
     auto idle=process();
     if(idle>0.00001f||b.route!=Route::editor)return fail("Audio leaked on Stop");
+    // Messages are directed only at our own host window, never the user's DAW.
+    auto host=static_cast<HWND>(b.window->getWindowHandle());
+    auto press=[&](LPARAM flags=1){SendMessageW(host,WM_KEYDOWN,VK_SPACE,flags);};
+    SetForegroundWindow(host);
+    SetFocus(host);
+    if(GetForegroundWindow()!=host)return fail("Interactive desktop required for Space");
+    press();
+    press(1|(1L<<30));
+    SendMessageW(host,WM_CHAR,' ',1);
+    SendMessageW(host,WM_KEYUP,VK_SPACE,1);
+    if(!b.session->transport.requested()||process()<=0)return fail("Space play or autorepeat");
+    press();
+    if(b.session->transport.requested()||process()>0.00001f)return fail("Space pause");
+    press();
+    if(!b.session->transport.requested()||process()>0.00001f)return fail("Space rewound instead of resuming");
+    press();
+    b.session->transport.cancel();
+    b.editorShown=false;b.editorSpace();b.editorShown=true;
+    b.recording=true;b.editorSpace();b.recording=false;
+    b.setNonRealtime(true);b.editorSpace();b.setNonRealtime(false);
+    b.session->updates->busy=true;b.editorSpace();b.session->updates->busy=false;
+    b.running=true;b.editorSpace();b.running=false;
+    if(b.session->transport.requested())return fail("Unsafe Space");
+    puts("PASS  Vovious Space play, pause and resume");
     ui.invoke("Edit");
     if(b.preview)return fail("Edit without anchor");
     if(!ui.invoke("Play solo"))return fail("Solo button");
@@ -191,13 +215,17 @@ static int playbackIntegration(){
         if(!b.linked()||!waitForUI([&]{return ui.find("Unlink FL");})||!ui.draw())return fail("Panel link");
         auto& link=b.session->transport.link;
         ui.enter("2");
-        link.start();b.timerCallback();
+        b.editorSpace();b.timerCallback();
         if(M::sends!=1||b.sent.ms!=2000||b.session->transport.requested())return fail("Start FL only");
         ph.info.setTimeInSamples(96000);
         process();b.dispatchLink();
         if(!b.confirmation)return fail("Stopped FL did not start");
         ph.info.setIsPlaying(true);process();b.dispatchLink();
         if(b.confirmation||!b.status.contains("confirmed"))return fail("FL play feedback");
+        b.editorSpace();
+        const auto pause=link.take(2,2.204,3);
+        if(pause.action!=Action::stopAt||pause.ms!=2204||b.session->transport.requested())
+            return fail("Space lost the FL position");
         link.seek(1);link.halt();b.dispatchLink();b.dispatchLink();
         ph.info.setTimeInSamples(144000);process();b.dispatchLink();
         if(!b.confirmation)return fail("Stop not confirmed while playing");
@@ -401,6 +429,38 @@ static int playbackIntegration(){
     if(b.session||b.editors.selected!=Tool::melodyne||!b.editors.stored())return fail("Recoverable editor switch");
     b.chooseEditor(Tool::vovious);
     if(!b.session||b.editors.selected!=Tool::vovious)return fail("Return to first editor");
+    const auto uid=b.session->uid;
+    const auto original=b.clip;
+    const auto anchor=b.anchorSeconds.load();
+    const auto module=b.module();
+    auto* active=b.session.get();
+    b.running=true;b.reconnect();b.running=false;
+    b.recording=true;b.reconnect();b.recording=false;
+    b.setNonRealtime(true);b.reconnect();b.setNonRealtime(false);
+    b.audio.run([&]{b.reconnect();});
+    if(b.session.get()!=active)return fail("Reconnect during playback");
+    if(!waitForUI([&]{return b.ready()&&ui.find("Reconnect")->isVisible();}))
+        return fail("Reconnect unavailable");
+    ui.invoke("Copy info");
+    if(b.session->editorVersion.isEmpty()||!ui.os.copied.contains(b.session->editorVersion))
+        return fail("Missing editor version");
+    ui.invoke("Reconnect");
+    if(!b.session||b.session->uid!=uid||b.clip!=original||b.anchorSeconds!=anchor||
+       !b.editorShown||b.preview||!b.editors.stored())return fail("Lost edits on reconnect");
+    b.module()=file.getFile(); // wrong module after saving a valid document
+    b.reconnect();
+    if(b.session||!b.editors.stored()||!b.protectedSource()||!b.status.contains("retained"))
+        return fail("Reconnect failed without protecting the document");
+    MemoryBlock retained;
+    b.getStateInformation(retained);
+    EditorState parsed;
+    if(!parsed.read(ValueTree::readFromData(retained.getData(),retained.getSize()))||
+       parsed.current().archive!=b.editors.current().archive||parsed.current().uid!=uid)
+        return fail("Failed reconnect changed the saved archive");
+    b.module()=module;
+    b.connect();
+    if(!b.session||b.session->uid!=uid||b.clip!=original)return fail("Retry after failed reconnect");
+    puts("PASS  reconnect, protected archive and retry");
     puts("PASS  real editor export");
     b.setPlayHead(nullptr);
     return 0;

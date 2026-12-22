@@ -6,7 +6,7 @@ class Panel final : public AudioProcessorEditor, public ClipTarget,private Timer
     TextButton open{"Open WAV"},locate{"Locate"},connect{"Connect"},set{"At cursor"},edit{"Edit"},save{"Save edits"},render{"Render WAV"},folder{"Folder"},report{"Copy info"};
     PlaylistDrag drag;
     TextButton local{"Play solo"},destination{"Render folder"},link{"Link FL"};
-    TextButton ports{"Create ports"},receiveFL{"Receive FL"};
+    TextButton ports{"Create ports"},receiveFL{"Receive FL"},reconnect{"Reconnect"};
     ToggleButton autoConnect{"Auto-connect"},autoFL{"Auto FL"};
     TextEditor seconds;
     std::unique_ptr<FileChooser> picker;
@@ -68,6 +68,9 @@ class Panel final : public AudioProcessorEditor, public ClipTarget,private Timer
             }else seconds.clear();
         }
         open.setEnabled(!p.protectedSource());locate.setEnabled(!s&&!p.switching);
+        locate.setVisible(!s);
+        reconnect.setVisible(s!=nullptr);
+        reconnect.setEnabled(p.ready()&&!p.running&&!p.recording&&!p.isNonRealtime());
         receiveFL.setVisible(!p.clip);
         receiveFL.setEnabled(p.canReceive());
         receiveFL.setToggleState(p.inbox.active(),dontSendNotification);
@@ -104,7 +107,7 @@ public:
         open.setExplicitFocusOrder(1);
         connect.setExplicitFocusOrder(2);
         local.setExplicitFocusOrder(3);
-        for(TextButton* b:std::array<TextButton*,18>{&receiveFL,&ports,&link,&local,&destination,&vovious,&melodyne,&drop,&open,&locate,&connect,&set,&edit,&save,&render,&drag,&folder,&report}){
+        for(TextButton* b:std::array<TextButton*,19>{&receiveFL,&ports,&link,&local,&destination,&vovious,&melodyne,&drop,&open,&locate,&reconnect,&connect,&set,&edit,&save,&render,&drag,&folder,&report}){
             addAndMakeVisible(b);
             bool strong=b==&connect||b==&drop||b==&drag||b==&save;
             b->setColour(TextButton::buttonColourId,strong?mint:Colour(0xff303b48));
@@ -124,6 +127,8 @@ public:
         receiveFL.setBounds(288,141,144,34);
         receiveFL.onClick=[this]{p.toggleReceive();};
         open.setBounds(407,17,88,33);locate.setBounds(502,17,86,33);connect.setBounds(596,17,104,33);
+        reconnect.setBounds(locate.getBounds());
+        reconnect.onClick=[this]{p.reconnect();};
         addAndMakeVisible(seconds); seconds.setBounds(115,210,96,33);seconds.setInputRestrictions(12,"0123456789.,");
         seconds.setTextToShowWhenEmpty("seconds",muted);
         seconds.onReturnKey=[this]{
@@ -175,7 +180,9 @@ public:
         report.onClick=[this]{
             String info="VIRGIL " JucePlugin_VersionString " / Windows x64, host Hz "+String(p.sampleRate.load())+"\n";
             if(p.session)info+="Output "+String(p.session->renderRate)+" Hz, frames "+String(p.session->renderFrames)+"\n";
-            info+="Editor "+p.name()+"\n";
+            info+="Editor "+p.name();
+            if(p.session)info+=" "+p.session->editorVersion+" / "+(p.linked()?"Link FL":"Local");
+            info+="\n";
             info+="Drops "+String(p.dropCount)+" "+p.lastDrop+"\n";
             if(p.clip)info+=p.origin+" WAV, frames "+String(p.clip->pcm.getNumSamples())+", channels "+String(p.clip->pcm.getNumChannels())
                             +", Hz "+String(p.clip->rate)+", ARA reads "+String(p.clip->reads.load())+"\n";

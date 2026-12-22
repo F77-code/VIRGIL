@@ -6,6 +6,7 @@
 #include "WindowsTransport.h"
 #include "WindowsImport.h"
 #include "AutoFL.h"
+#include "WindowsSpace.h"
 namespace virgil {
 // Keep OS dialogs, clipboard and file transfers separate from editor decisions.
 struct DesktopActions {
@@ -196,8 +197,18 @@ struct Bridge final : AudioProcessor, private Timer {
     String name()const{return nameOf(editors.selected);}
     std::mutex stateMutex;
     ValueTree cache{"Virgil1"},pending;
+    void editorSpace(){
+        if(!editorShown||!ready()||recording||isNonRealtime())return;
+        auto& t=session->transport;
+        if(t.requested())t.stop();
+        else if(linked()){
+            if(running)t.link.pause();
+            else t.link.start();
+        }else if(!running)t.start();
+    }
     struct Window:DocumentWindow {
         Bridge& owner;
+        WindowsSpace space;
         Window(Bridge& bridge,String title):DocumentWindow("VIRGIL   /   "+title,Colours::black,DocumentWindow::closeButton),owner(bridge){
             setUsingNativeTitleBar(true);
         }
@@ -408,23 +419,33 @@ struct Bridge final : AudioProcessor, private Timer {
             window->centreWithSize(window->getWidth(),window->getHeight());
         }
         window->setVisible(true);window->toFront(true);editorShown=true;
+        if(editors.selected==Tool::vovious)window->space.attach(*window,[this]{editorSpace();});
+    }
+    // Never discard a live document until the host has its ARA and VST3 state.
+    bool detachWithEdits(){
+        if(!ready()||running||recording||isNonRealtime()||!audio.trySuspend()){
+            status="Stop playback and wait for the editor to be ready.";return false;
+        }
+        const ScopedValueSetter<bool> guard(switching,true);
+        session->document->getDocumentController().notifyModelUpdates();
+        if(!captureState()||hasPending()){
+            audio.resume();
+            status="Could not save "+name()+". Editor kept open.";return false;
+        }
+        closeSession();
+        clearOutput();
+        return true;
+    }
+    void reconnect(){
+        if(!detachWithEdits())return;
+        connect();
+        if(!session)status+=" Edits retained. Retry Connect.";
     }
     void chooseEditor(Tool requested){
         if(unavailable())return;
         if(requested!=editors.selected){
-            ScopedValueSetter<bool> guard(switching,true);
-            if(session){
-                if(running||session->updates->busy||!audio.trySuspend()){
-                    status="Stop FL and wait for analysis before switching.";return;
-                }
-                if(!captureState()){
-                    audio.resume();
-                    status="Could not save "+name()+". Editor kept open.";return;
-                }
-                closeSession();
-            }
+            if(session&&!detachWithEdits())return;
             editors.selected=requested;
-            clearOutput();
             remember();
         }
         if(clip)connect();

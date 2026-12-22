@@ -90,7 +90,7 @@ inline int linkTests(){
     LocalTransport t;
     PlaybackRequests r(t);
     auto& link=t.link;
-    if(link.active()||link.start()||link.halt()||link.seek(1))return fail("Unexpected default link");
+    if(link.active()||link.start()||link.halt()||link.pause()||link.seek(1))return fail("Unexpected default link");
     link.reset(true);
     int errors=0;
     auto expect=[&](Action action,uint32_t ms,double anchor=2,double song=3,double length=8){
@@ -105,6 +105,16 @@ inline int linkTests(){
     r.requestStartPlayback();expect(Action::play,2000,2,0);
     r.requestStartPlayback();expect(Action::play,2000,2,10);
     r.requestStartPlayback();r.requestStopPlayback();expect(Action::stop,0);
+    link.pause();expect(Action::stopAt,3124,2,3.1238);
+    link.pause();expect(Action::stopAt,0,2,0);
+    link.pause();expect(Action::stopAt,94400000,2,94400);
+    for(double time:{-1.,94400.01,double(NAN)}){
+        link.pause();expect(Action::none,0,2,time);
+    }
+    link.seek(1);link.pause();expect(Action::stopAt,11100,2,11.1);
+    link.pause();link.seek(1);expect(Action::stopAt,3000);
+    link.pause();link.start();expect(Action::play,3000);
+    link.pause();link.reset(true);expect(Action::none,0);
     r.requestStopPlayback();r.requestSetPlaybackPosition(99);expect(Action::stopAt,10000);
     r.requestSetPlaybackPosition(-1);expect(Action::seek,2000);
     r.requestSetPlaybackPosition(NAN);expect(Action::none,0);

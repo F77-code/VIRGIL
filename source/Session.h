@@ -158,7 +158,7 @@ struct Session {
     std::unique_ptr<model::PlaybackRegion> region;
     AudioBuffer<float> bus;
     MidiBuffer midi;
-    String archiveId,uid,sourceKey,editKey,docName;
+    String archiveId,uid,sourceKey,editKey,docName,editorVersion;
     double bpm=120;
     // Source samples stay on their original timebase. The ARA renderer is
     // responsible for rate conversion (ARAAudioSourceProperties::sampleRate).
@@ -202,6 +202,7 @@ struct Session {
         createARAFactoryAsync(*instance,[slot](ARAFactoryWrapper f){*slot=std::move(f);});
         if(!slot->get())return "ARA factory unavailable";
         archiveId=String::fromUTF8(slot->get()->documentArchiveID);
+        editorVersion=String::fromUTF8(slot->get()->version).retainCharacters("0123456789.").substring(0,32);
         if(restored && expectedId!=archiveId)return "Incompatible ARA archive";
         auto changes=std::make_unique<Updates>();
         updates=changes.get();

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(Virgil VERSION 0.9.0 LANGUAGES C CXX)
+project(Virgil VERSION 0.9.1 LANGUAGES C CXX)
 
 if(NOT WIN32 OR NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR CMAKE_GENERATOR_PLATFORM MATCHES "ARM")
     message(FATAL_ERROR "Use a Visual Studio generator with -A x64 on Windows 11.")

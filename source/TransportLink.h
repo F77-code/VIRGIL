@@ -26,7 +26,7 @@ struct SongCommand {
 // takes the latest position and the latest run state as one coherent request.
 class TransportLink {
     static constexpr uint64_t enabled=1ull<<26, play=1ull<<24, stop=1ull<<25;
-    static constexpr uint64_t position=play-1, state=play|stop, epoch=enabled<<1;
+    static constexpr uint64_t position=play-1, pauseAtCursor=play|stop, state=play|stop, epoch=enabled<<1;
     static_assert(std::atomic<uint64_t>::is_always_lock_free);
     std::atomic<uint64_t> pending{0};
     bool post(uint64_t mask,uint64_t bits) noexcept {
@@ -45,6 +45,7 @@ public:
     }
     bool start() noexcept {return post(state,play);}
     bool halt() noexcept {return post(state,stop);}
+    bool pause() noexcept {return post(state|position,pauseAtCursor);}
     bool seek(double seconds) noexcept {
         if(!std::isfinite(seconds))return active();
         // Code zero means "no locate". Time zero is a valid explicit seek.
@@ -54,11 +55,16 @@ public:
         const auto request=pending.fetch_and(~(state|position));
         const auto seekCode=request&position;
         if(!(request&(state|position))||!(anchor>=0 && anchor<=86400)||!(length>0))return {};
+        // Reuse FL's stop-and-locate command. Plain Stop rewinds in FL.
+        if((request&state)==pauseAtCursor && !seekCode){
+            if(!(song>=0 && song<=94400))return {};
+            return {Action::stopAt,uint32_t(std::llround(song*1000.))};
+        }
         if((request&stop)&&!seekCode)return {Action::stop};
         double local=song-anchor;
         if(!(local>=0 && local<length))local=0;
         if(seekCode)local=std::min(double(seekCode-1)/1000.,length);
-        const auto action=(request&play)?Action::play:(request&stop)?Action::stopAt:Action::seek;
+        const auto action=(request&stop)?Action::stopAt:(request&play)?Action::play:Action::seek;
         return {action,uint32_t(std::llround((anchor+local)*1000.))};
     }
 };
