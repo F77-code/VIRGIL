@@ -47,7 +47,7 @@ Press **Space** in Vovious to play or pause the song with **Link FL** enabled, o
 - **Save in the project** — Click **Save edits**, wait for **Edits captured**, then save the FLP. Keep the source files in place. Multi-file projects require VIRGIL 0.11.0 or later. Click **Connect** when you reopen the project.
 - **Export a WAV** — Close Vovious or Melodyne and stop FL Studio playback. **Render on close** is enabled by default. Press **F5** and drag the green **Drag to Playlist** button from the floating window onto an empty track. Mute the original clip and turn off **Edit**.
 
-**Project Audio** saves WAVs in the `Audio` folder next to the FLP. If VIRGIL cannot identify the folder, click **Choose folder** in the floating window. To export manually, disable **Render on close** and click **Render WAV**.
+**Project Audio** saves WAVs in the `Audio` folder next to the FLP, including projects opened with **Ctrl+O**. If VIRGIL cannot confirm the folder, click **Choose folder**. To export manually, disable **Render on close** and click **Render WAV**.
 
 The installer includes a detailed guide in Russian at `C:\Program Files\VIRGIL\Guide-RU.txt`.
 

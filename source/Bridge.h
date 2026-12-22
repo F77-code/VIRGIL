@@ -11,6 +11,7 @@
 namespace virgil {
 // Keep OS dialogs, clipboard and file transfers separate from editor decisions.
 struct DesktopActions {
+    project::Location location;
     virtual ~DesktopActions()=default;
     virtual void browse(FileChooser& chooser,int flags,std::function<void(File)> done){
         chooser.launchAsync(flags,[done=std::move(done)](const FileChooser& fc){done(fc.getResult());});
@@ -18,7 +19,7 @@ struct DesktopActions {
     virtual void copy(String text){SystemClipboard::copyTextToClipboard(text);}
     virtual void reveal(File file){file.revealToUser();}
     virtual File projectAudio(const File& source,const String& previous,File* suggestion=nullptr){
-        return project::audioFolder(source,previous,suggestion);
+        return location.audioFolder(source,previous,suggestion);
     }
     virtual bool drag(File file,Component& source){
         return DragAndDropContainer::performExternalDragDropOfFiles({file.getFullPathName()},false,&source);
@@ -150,6 +151,7 @@ struct Bridge final : AudioProcessor, private Timer {
     EditorState editors;
     int seenRevision=0;
     bool invalidState=false, switching=false;
+    bool observedProject=false;
     // Only the active file owns PCM, a window and an ARA document.
     static constexpr int maxFiles=32;
     std::vector<ValueTree> history;
@@ -391,6 +393,10 @@ struct Bridge final : AudioProcessor, private Timer {
             std::lock_guard lock(stateMutex);
             if(pending.isValid() && !audio.trySuspend())return;
             v=pending;pending={};
+        }
+        if(automatic.prefs&&(!observedProject||v.isValid())){
+            observedProject=true;
+            desktop->location.observe();
         }
         if(v.isValid()){
             const ScopedValueSetter<bool> guard(restoring,true);

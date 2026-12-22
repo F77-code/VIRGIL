@@ -1,5 +1,6 @@
 #pragma once
 #include "WindowsProject.h"
+#include "ProjectDialogTests.h"
 
 namespace virgil {
 inline int projectTests(){
@@ -14,6 +15,7 @@ inline int projectTests(){
     if(flp.create().failed()||copy.create().failed())return fail("FLP name fixtures");
     String caption=name+" - FL Studio 2026";
     const auto path=flp.getFullPathName();
+    if(projectDialogTests(profile.root,flp,copy))return 1;
     auto find=[&](const StringArray& args,File dir,File source){
         return project::resolve(caption,args,dir,source,profile.root);
     };
@@ -66,7 +68,7 @@ inline int projectTests(){
     if(!RegisterClassW(&cls))return fail("Test window class");
     auto h=CreateWindowExW(0,cls.lpszClassName,caption.toWideCharPointer(),WS_POPUP,
                            0,0,0,0,nullptr,nullptr,cls.hInstance,nullptr);
-    auto observed=project::title();
+    bool single=false;auto observed=project::title(&single);
     DestroyWindow(h);
     UnregisterClassW(cls.lpszClassName,cls.hInstance);
     if(!h||observed!=caption)return fail("Main window caption");
