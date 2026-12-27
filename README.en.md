@@ -20,6 +20,8 @@ You’ll need **Windows 11**, **FL Studio 2026**, and an ARA2-compatible version
 
 The installer adds **VIRGIL** to the waveform menu and enables **Auto FL** for your Windows account. Starting with 0.11.0, automatic insertion requires **VIRGIL Transport** on the **VIRGIL FL** input in **F10 → MIDI**.
 
+If the menu still shows **VIRGIL 0.9.0** after an update, check the version in the upper left corner of the plugin. Close FL and choose **Update** or **Repair** in the 0.11.1 installer or later. It recognizes a separate copy of the 0.9.0 menu tool. If the installer reports a conflict, check **F10 → File → External tools**. Use one **VIRGIL** entry pointing to `C:\Program Files\VIRGIL\VIRGIL.exe` with **Launch with file** selected.
+
 ## Open a clip from the right-click menu
 
 1. Stop playback and double-click the clip in the Playlist. If the vocal needs its own Mixer track, right-click the **Track** field and choose **Assign to free mixer track**.

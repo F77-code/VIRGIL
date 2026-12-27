@@ -221,8 +221,10 @@ public:
         auto label=[&](String text,int x,int y,int w,float size,Colour colour){
             g.setColour(colour);g.setFont(FontOptions(size));g.drawText(text,x,y,w,24,Justification::centredLeft,true);
         };
-        label("V I R G I L",18,13,104,19,mint);
-        label("ARA 2  /  " JucePlugin_VersionString,19,34,103,12,muted);
+        g.setColour(mint);g.setFont(FontOptions(22.f,Font::bold));
+        g.drawFittedText("VIRGIL",18,10,95,24,Justification::centredLeft,1);
+        g.setColour(Colours::white);g.setFont(FontOptions(18.f,Font::bold));
+        g.drawFittedText("v" JucePlugin_VersionString,18,34,95,21,Justification::centredLeft,1);
         g.setColour(hover?Colour(0xff234a44):Colour(0xff1d2530));g.fillRoundedRectangle(16,65,688,126,9);
         if(auto c=p.clip){
             if(!files.isVisible())label(c->file.getFileName(),28,73,315,16,Colours::white);

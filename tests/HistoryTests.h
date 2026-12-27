@@ -1,6 +1,59 @@
 #pragma once
 #include "Bridge.h"
 
+// Advance the helper's clock without sleeping or touching the system MIDI ports.
+namespace virgil {
+struct InsertProbe {
+    enum Mode { missedFirst, active, failedRetry, silent };
+    Mode mode;
+    static inline InsertProbe* current=nullptr;
+    int step=0;
+    bool valid=true;
+    std::vector<int> attempts;
+    SongCommand::Packet first{};
+    flimport::Receiver target;
+    std::unique_ptr<flimport::Marker> live;
+
+    explicit InsertProbe(Mode scenario):mode(scenario){}
+    static void WINAPI poll(DWORD ms){
+        auto& p=*current;
+        if(ms!=50)p.valid=false;
+        ++p.step;
+        if(p.mode==active){
+            if(p.step==5)p.live=std::make_unique<flimport::Marker>(L"Active",GetCurrentProcessId());
+            if(p.step==11)p.live.reset(); // No fresh insertion after observing the plugin.
+            if(p.step==25&&!p.target.arm())p.valid=false;
+        }
+        if(p.mode==failedRetry&&p.step==14&&!p.target.arm())p.valid=false;
+    }
+    static MMRESULT WINAPI send(HMIDIOUT port,MIDIHDR* header,UINT size){
+        auto& p=*current;
+        if(TestMidi::send(port,header,size))return MMSYSERR_ERROR;
+        if(p.attempts.empty())p.first=TestMidi::packet;
+        if(p.first[10]!=5||p.first!=TestMidi::packet)p.valid=false;
+        p.attempts.push_back(p.step);
+        if(p.attempts.size()==2){
+            if(p.mode==missedFirst&&!p.target.arm())p.valid=false;
+            if(p.mode==failedRetry)return MMSYSERR_ERROR;
+        }
+        return MMSYSERR_NOERROR;
+    }
+    bool check(const std::wstring& path,int limit,int expectedSteps,const std::vector<int>& expected){
+        WindowsTransport wire;
+        TestMidi::attach(wire);
+        wire.api.send=send;
+        current=this;
+        const auto result=flimport::Sender::insert(GetCurrentProcessId(),path,wire,
+            []{TestMidi::havePort=true;return true;},limit,poll);
+        current=nullptr;
+        if(!valid||step!=expectedSteps||attempts!=expected)return false;
+        if(mode==silent)return result==flimport::Result::timeout;
+        std::wstring file;
+        return result==flimport::Result::sent&&target.take(file)&&file==path;
+    }
+};
+}
+
 static int historyTests(){
     using namespace virgil;
     using namespace virgil::flimport;
@@ -43,6 +96,11 @@ static int historyTests(){
         std::wstring file;
         if(!target.arm()||insert()!=R::sent||!target.take(file)||file!=path)return fail("Insertion handshake");
     }
+    if(!InsertProbe{InsertProbe::missedFirst}.check(path,160,11,{0,10}))return fail("Retry lost first insert with same token");
+    if(!InsertProbe{InsertProbe::active}.check(path,160,25,{0}))return fail("Duplicate insert after Active");
+    if(!InsertProbe{InsertProbe::failedRetry}.check(path,160,14,{0,10}))return fail("Stopped polling after failed retry");
+    if(!InsertProbe{InsertProbe::silent}.check(path,160,160,{0,10,20,40,80,120}))return fail("Bounded insert retry schedule");
+    if(!InsertProbe{InsertProbe::silent}.check(path,10,10,{0}))return fail("Retry on final poll");
     TestProfile profile;
     FLPreferences prefs(profile.root);
     Bridge bridge(&prefs);

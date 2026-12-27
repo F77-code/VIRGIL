@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <wincrypt.h>
 #include <tlhelp32.h>
+#include <array>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -74,7 +75,39 @@ struct Entry {
                fields.get(L"Params",params,key.c_str());
     }
 };
-enum class Menu { installed, present, conflict, unavailable };
+enum class Menu { installed, present, updated, conflict, unavailable };
+struct MenuChange {
+    int slot=-1;
+    std::wstring previous;
+};
+inline bool emptyTool(const Fields& f){
+    return f.put(L"Name",L"")&&f.put(L"FileName",L"")&&f.put(L"Params",L"0");
+}
+// Recheck the exact slot before changing it. A null destination clears the
+// installed entry on removal. No executable at the original path is changed.
+enum class ToolEdit { saved, changed, failed };
+inline ToolEdit updateTool(HKEY user,int slot,const std::wstring& before,PCWSTR after,decltype(&RegSetValueExW) write){
+    HKEY key=nullptr;
+    if(RegOpenKeyExW(user,row(slot).c_str(),0,KEY_QUERY_VALUE|KEY_SET_VALUE,&key)!=ERROR_SUCCESS)return ToolEdit::failed;
+    Entry check;
+    Fields fields{key,write};
+    auto result=ToolEdit::failed;
+    if(check.read(key,L"")){
+        if(check.name!=L"VIRGIL"||check.params!=L"2"||check.file!=before)result=ToolEdit::changed;
+        else if(after){
+            if(fields.put(L"FileName",after))result=ToolEdit::saved;
+        }else if(fields.put(L"FileName",L"")){
+            if(fields.put(L"Name",L"")&&fields.put(L"Params",L"0"))result=ToolEdit::saved;
+            else{
+                // Leave a recognizable entry for a retry if clearing was interrupted.
+                fields.put(L"Name",check.name.c_str());
+                fields.put(L"FileName",check.file.c_str());
+            }
+        }
+    }
+    RegCloseKey(key);
+    return result;
+}
 inline bool fillEmpty(HKEY key,const std::wstring& path,decltype(&RegSetValueExW) write=RegSetValueExW){
     Entry check;
     if(!check.read(key,L"")||!check.empty())return false;
@@ -87,25 +120,37 @@ inline bool fillEmpty(HKEY key,const std::wstring& path,decltype(&RegSetValueExW
     fields.put(L"Name",L"");
     return false;
 }
-inline Menu registerMenu(HKEY user,const std::wstring& path){
+inline Menu registerMenu(HKEY user,const std::wstring& path,MenuChange* change=nullptr,
+                         decltype(&RegSetValueExW) write=RegSetValueExW){
     HKEY version=nullptr;
     if(RegOpenKeyExW(user,flKey,0,KEY_READ,&version)!=ERROR_SUCCESS)return Menu::unavailable;
     RegCloseKey(version);
-    int slot=-1;
+    int slot=-1,found=-1;
+    Entry match;
     for(int i=0;i<8;i++){
         Entry item;
         if(!item.read(user,row(i)))return Menu::unavailable;
         auto same=_wcsicmp(item.file.c_str(),path.c_str())==0;
-        if(same||_wcsicmp(item.name.c_str(),L"VIRGIL")==0)
-            return same&&item.params==L"2"?Menu::present:Menu::conflict;
+        if(same||_wcsicmp(item.name.c_str(),L"VIRGIL")==0){
+            // A second candidate can mask a stale tool even if the first is current.
+            if(found>=0)return Menu::conflict;
+            match=item;
+            found=i;
+        }
         if(slot<0&&item.empty())slot=i;
+    }
+    if(found>=0){
+        if(match.params!=L"2")return Menu::conflict;
+        if(!_wcsicmp(match.file.c_str(),path.c_str()))return Menu::present;
+        if(change&&match.name==L"VIRGIL")*change={found,match.file};
+        return Menu::conflict;
     }
     if(slot<0)return Menu::unavailable;
     HKEY key=nullptr;
     if(RegOpenKeyExW(user,row(slot).c_str(),0,KEY_QUERY_VALUE|KEY_SET_VALUE,&key)!=ERROR_SUCCESS)
         return Menu::unavailable;
     // Check again under the write handle and publish the executable path last.
-    const bool installed=fillEmpty(key,path);
+    const bool installed=fillEmpty(key,path,write);
     RegCloseKey(key);
     return installed?Menu::installed:Menu::unavailable;
 }
@@ -133,14 +178,32 @@ inline std::string_view controller(HMODULE module,int id=101){
     if(!data)return {};
     return {data,SizeofResource(module,r)};
 }
-inline bool previousController(std::string_view bytes){
-    // Exact SHA-256 of the unmodified controller shipped with 0.9.0–0.10.0.
-    constexpr BYTE previous[]{0xdb,0x00,0x0f,0xd0,0x01,0xaa,0xd4,0x95,0x2e,0xbf,0x9f,0x1a,0x81,0x27,0xd8,0x65,
-                              0x68,0x01,0x03,0xf1,0x57,0x2d,0xe6,0x15,0x64,0x30,0x61,0xf2,0x90,0xec,0x98,0xca};
-    BYTE hash[32]{};
+using Digest=std::array<BYTE,32>;
+inline bool hasDigest(std::string_view bytes,const Digest& expected){
+    Digest hash{};
     DWORD size=sizeof hash;
     return CryptHashCertificate2(L"SHA256",0,nullptr,reinterpret_cast<const BYTE*>(bytes.data()),
-                                 DWORD(bytes.size()),hash,&size)&&!memcmp(hash,previous,sizeof hash);
+                                 DWORD(bytes.size()),hash.data(),&size)&&hash==expected;
+}
+// SHA256.txt inside VIRGIL-0.9.0-Win64-RU.zip, also embedded in its Setup.
+inline constexpr Digest helper090{0xb9,0x9d,0xd3,0x08,0x56,0x5e,0x49,0xde,0x6f,0x6b,0xd7,0x8b,0x65,0x34,0x09,0xc6,
+                                  0x12,0xf8,0xe0,0xd0,0x02,0x5b,0xc5,0x33,0xea,0xe1,0xf3,0xc4,0x7c,0xda,0x5f,0x9f};
+inline bool knownHelper(const std::filesystem::path& path,const Digest& expected){
+    if(!path.is_absolute()||path.root_name().native().size()!=2||
+       _wcsicmp(path.filename().c_str(),L"VIRGIL.exe")||GetDriveTypeW(path.root_path().c_str())!=DRIVE_FIXED)return false;
+    const auto attrs=GetFileAttributesW(path.c_str());
+    if(attrs==INVALID_FILE_ATTRIBUTES||(attrs&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)))return false;
+    std::ifstream in(path,std::ios::binary|std::ios::ate);
+    const auto length=in.tellg();
+    if(length<=0||length>1024*1024)return false;
+    std::string bytes(size_t(length),'\0');
+    return in.seekg(0)&&in.read(bytes.data(),bytes.size())&&hasDigest(bytes,expected);
+}
+inline bool previousController(std::string_view bytes){
+    // Exact SHA-256 of the unmodified controller shipped with 0.9.0–0.10.0.
+    constexpr Digest previous{0xdb,0x00,0x0f,0xd0,0x01,0xaa,0xd4,0x95,0x2e,0xbf,0x9f,0x1a,0x81,0x27,0xd8,0x65,
+                              0x68,0x01,0x03,0xf1,0x57,0x2d,0xe6,0x15,0x64,0x30,0x61,0xf2,0x90,0xec,0x98,0xca};
+    return hasDigest(bytes,previous);
 }
 inline bool installController(const std::filesystem::path& settings,std::string_view bytes,decltype(&WriteFile) write=WriteFile){
     namespace fs=std::filesystem;

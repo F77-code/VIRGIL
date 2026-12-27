@@ -55,6 +55,17 @@ struct PanelFixture {
             }
         }
         if(image.getPixelAt(0,0).getAlpha()!=255){puts("Empty panel paint");return false;}
+        // The build number must remain readable without opening Copy info.
+        const juce::Rectangle<int> version(18,34,95,21);
+        int brightRows=0;
+        for(int y=version.getY();y<version.getBottom();++y){
+            for(int x=version.getX();x<version.getRight();++x){
+                if(image.getPixelAt(x,y).getPerceivedBrightness()>0.85f){++brightRows;break;}
+            }
+        }
+        if(brightRows<8)return false;
+        for(auto* c:view->getChildren())
+            if(c->isVisible()&&c->getBounds().intersects(version))return false;
         return true;
     }
     void enter(String text){

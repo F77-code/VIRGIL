@@ -4,6 +4,7 @@
 namespace virgil::setup {
 namespace fs=std::filesystem;
 inline constexpr wchar_t pathsKey[]=LR"(Software\Image-Line\Shared\Paths)";
+inline constexpr wchar_t priorMenuKey[]=LR"(Software\Virgil Audio\VIRGIL\MenuBeforeUpdate)";
 inline bool knownFL(HKEY user){
     HKEY key=nullptr;
     if(RegOpenKeyExW(user,flKey,0,KEY_READ,&key)!=ERROR_SUCCESS)return false;
@@ -42,9 +43,6 @@ inline bool newInput(const Fields& f){
     return f.put(L"Port",L"-1")&&f.put(L"IDString",L"-")&&f.put(L"ScriptFolder",L"VIRGIL Transport")&&
            f.put(L"Type",L"-3")&&f.put(L"Enabled",L"1");
 }
-inline bool emptyTool(const Fields& f){
-    return f.put(L"Name",L"")&&f.put(L"FileName",L"")&&f.put(L"Params",L"0");
-}
 inline bool matches(const fs::path& path,std::string_view bytes){
     std::error_code ec;
     if(fs::file_size(path,ec)!=bytes.size())return false;
@@ -52,8 +50,11 @@ inline bool matches(const fs::path& path,std::string_view bytes){
     return in&&std::string(std::istreambuf_iterator<char>(in),{})==bytes;
 }
 struct Report {
-    bool menu=false,script=false,ports=false,input=false,enabled=false;
-    bool complete()const{return menu&&script&&ports&&input&&enabled;}
+    Menu menu=Menu::unavailable;
+    fs::path helper;
+    bool script=false,ports=false,input=false,enabled=false;
+    bool menuReady()const{return menu==Menu::installed||menu==Menu::present||menu==Menu::updated;}
+    bool complete()const{return menuReady()&&script&&ports&&input&&enabled;}
 };
 
 // A repair can add ownership but must not forget what existed before install.
@@ -62,6 +63,9 @@ struct Profile {
     fs::path settings,helper;
     std::string_view script;
     decltype(&RegSetValueExW) write=RegSetValueExW;
+    // Only the installer points at a fixed, deployed copy. Running a portable
+    // helper interactively must not redirect an existing tool to itself.
+    const Digest* previousHelper=nullptr;
     enum : DWORD { addedMenu=1,addedScript=2,addedInput=4,changedType=8,changedEnable=16,
                    addedAuto=32,changedAuto=64 };
     DWORD flags()const{
@@ -73,15 +77,44 @@ struct Profile {
         const DWORD value=flags()|bits;
         return RegSetKeyValueW(user,preferenceKey,L"SetupFlags",REG_DWORD,&value,sizeof(value))==ERROR_SUCCESS;
     }
-    bool installMenu()const{
+    bool priorMenu(MenuChange& saved)const{
+        std::wstring slot;
+        Fields fields{user};
+        if(!fields.get(L"Slot",slot,priorMenuKey)||slot.size()!=1||slot[0]<L'0'||slot[0]>L'7'||
+           !fields.get(L"FileName",saved.previous,priorMenuKey)||saved.previous.empty())return false;
+        saved.slot=slot[0]-L'0';
+        return true;
+    }
+    Menu installMenu()const{
         // A fresh FL profile can have no external tools at all.
         for(int i=0;i<8;i++){
             const auto key=row(i);
-            if(missingKey(user,key.c_str())&&!createEntry(user,key.c_str(),emptyTool,write))return false;
+            if(missingKey(user,key.c_str())&&!createEntry(user,key.c_str(),emptyTool,write))return Menu::unavailable;
         }
-        auto result=registerMenu(user,helper.native());
-        if(result==Menu::installed)return own(addedMenu);
-        return result==Menu::present;
+        MenuChange change;
+        auto result=registerMenu(user,helper.native(),&change,write);
+        if(result==Menu::installed&&!own(addedMenu))return Menu::unavailable;
+        if(change.slot<0||!previousHelper||!knownHelper(change.previous,*previousHelper))return result;
+        // Keep the original value across repairs before publishing the new one.
+        const bool created=createEntry(user,priorMenuKey,[&](const Fields& f){
+            return f.put(L"Slot",std::to_wstring(change.slot).c_str())&&f.put(L"FileName",change.previous.c_str());
+        },write);
+        if(!created){
+            // A previous attempt may already have saved this exact mapping.
+            MenuChange saved;
+            if(!priorMenu(saved)||saved.slot!=change.slot||saved.previous!=change.previous)return Menu::conflict;
+        }
+        if(updateTool(user,change.slot,change.previous,helper.c_str(),write)==ToolEdit::saved)return Menu::updated;
+        if(created)RegDeleteKeyW(user,priorMenuKey);
+        return Menu::conflict;
+    }
+    bool restoreMenu()const{
+        MenuChange saved;
+        if(!previousHelper||!priorMenu(saved))return false;
+        // Never point FL at a missing or replaced executable on uninstall.
+        auto prior=knownHelper(saved.previous,*previousHelper)?saved.previous.c_str():nullptr;
+        if(updateTool(user,saved.slot,helper.native(),prior,write)==ToolEdit::failed)return false;
+        return RegDeleteKeyW(user,priorMenuKey)==ERROR_SUCCESS;
     }
     bool installInput()const{
         if(missingKey(user,inputKey))return createEntry(user,inputKey,newInput,write)&&own(addedInput);
@@ -97,6 +130,7 @@ struct Profile {
     }
     Report install(bool ports)const{
         Report result;
+        result.helper=helper;
         if(!knownFL(user))return result;
         result.menu=installMenu();
         std::error_code ec;
@@ -115,19 +149,20 @@ struct Profile {
         }
         return result;
     }
-    void remove()const{
+    bool remove()const{
         const DWORD bits=flags();
-        if(bits&addedMenu){
+        bool menuDone=true;
+        if(!missingKey(user,priorMenuKey))menuDone=restoreMenu();
+        else if(bits&addedMenu){
             for(int i=0;i<8;i++){
                 Entry entry;
                 auto path=row(i);
-                if(!entry.read(user,path)||entry.name!=L"VIRGIL"||entry.params!=L"2"||
-                   _wcsicmp(entry.file.c_str(),helper.c_str()))continue;
-                HKEY key=nullptr;
-                if(!RegOpenKeyExW(user,path.c_str(),0,KEY_SET_VALUE,&key)){
-                    emptyTool({key});
-                    RegCloseKey(key);
+                if(!entry.read(user,path)){
+                    if(!missingKey(user,path.c_str()))menuDone=false;
+                    continue;
                 }
+                if(entry.name!=L"VIRGIL"||entry.params!=L"2"||_wcsicmp(entry.file.c_str(),helper.c_str()))continue;
+                if(updateTool(user,i,entry.file,nullptr,write)==ToolEdit::failed)menuDone=false;
                 break;
             }
         }
@@ -154,7 +189,11 @@ struct Profile {
             if(bits&addedAuto)RegDeleteKeyValueW(user,preferenceKey,L"AutoFL");
             else if(bits&changedAuto)save(user,false);
         }
-        RegDeleteKeyValueW(user,preferenceKey,L"SetupFlags");
+        if(!menuDone&&(bits&addedMenu)){
+            const DWORD pending=addedMenu;
+            RegSetKeyValueW(user,preferenceKey,L"SetupFlags",REG_DWORD,&pending,sizeof(pending));
+        }else RegDeleteKeyValueW(user,preferenceKey,L"SetupFlags");
+        return menuDone;
     }
 };
 }

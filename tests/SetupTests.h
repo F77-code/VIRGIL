@@ -54,12 +54,12 @@ inline int setupTests(){
     if(createEntry(nullptr,inputKey,newInput))return fail("Missing profile handle");
     profile.write=TestProfile::failWrite;
     TestProfile::writesBeforeFault=0;
-    if(profile.installMenu())return fail("Could not initialize menu");
+    if(profile.installMenu()!=Menu::unavailable)return fail("Could not initialize menu");
     TestProfile::writesBeforeFault=0;
     if(profile.installInput())return fail("Could not initialize MIDI");
     profile.write=RegSetValueExW;
     auto local=profile.install(false);
-    if(local.complete()||!local.menu||!local.script||!local.enabled||local.input||!missingKey(user,inputKey))
+    if(local.complete()||!local.menuReady()||!local.script||!local.enabled||local.input||!missingKey(user,inputKey))
         return fail("Offline installation without MIDI");
     if(!profile.install(true).complete()||!profile.install(true).complete()||
        createEntry(user,inputKey,newInput)||!get(L"Type",L"-3")||!get(L"Enabled",L"1")||
@@ -68,7 +68,15 @@ inline int setupTests(){
     Entry entry;
     if(!entry.read(user,row(0))||entry.file!=paths.helper().native()||!entry.read(user,row(1))||!entry.empty())
         return fail("Duplicate installation");
-    profile.remove();
+    profile.write=TestProfile::failWrite;
+    for(int i=0;i<3;i++){
+        TestProfile::writesBeforeFault=i;
+        if(profile.remove()||profile.flags()!=Profile::addedMenu||!entry.read(user,row(0))||
+           entry.name!=L"VIRGIL"||entry.file!=paths.helper().native()||entry.params!=L"2")
+            return fail("Retry partial menu cleanup");
+    }
+    profile.write=RegSetValueExW;
+    if(!profile.remove())return fail("Retry uninstall");
     if(!entry.read(user,row(0))||!entry.empty()||!get(L"Type",L"0")||!get(L"Enabled",L"0")||
        automatic(user)||fs::exists(scriptFile(profile.settings))||profile.flags())return fail("Uninstall configuration");
     // Previously enabled or customized entries must survive install and removal.
@@ -101,6 +109,113 @@ inline int setupTests(){
     if(profile.install(true).complete())return fail("No room for menu");
     profile.remove();
     {
+        TestProfile legacy;
+        auto h=legacy.root;
+        // A three-byte fixture has a known SHA-256. No legacy binary is executed.
+        constexpr Digest expected{0xba,0x78,0x16,0xbf,0x8f,0x01,0xcf,0xea,0x41,0x41,0x40,0xde,0x5d,0xae,0x22,0x23,
+                                  0xb0,0x03,0x61,0xa3,0x96,0x17,0x7a,0x9c,0xb4,0x10,0xff,0x61,0xf2,0x00,0x15,0xad};
+        const auto old=dir/L"VIRGIL.exe";
+        const auto target=paths.helper();
+        Profile current{h,dir/L"Update",target,"MIDI"};
+        auto tool=[&](const fs::path& file){
+            return entry.read(h,row(5))&&entry.name==L"VIRGIL"&&entry.params==L"2"&&entry.file==file.native();
+        };
+        if(!h||!legacy.write(flKey,L"Test",L"1")||!writeNew(old,"abc")||
+           !legacy.tool(5,L"VIRGIL",old.c_str(),L"2")||current.installMenu()!=Menu::conflict||!tool(old))
+            return fail("Portable setup preserves existing menu");
+        current.previousHelper=&helper090;
+        if(current.installMenu()!=Menu::conflict||!tool(old))return fail("Unknown executable in VIRGIL slot");
+        current.previousHelper=&expected;
+        if(knownHelper(L"VIRGIL.exe",expected)||knownHelper(LR"(\\server\share\VIRGIL.exe)",expected)||
+           knownHelper(dir/L"other.exe",expected)||
+           knownHelper(target,expected)||!knownHelper(old,expected))return fail("Previous helper identity");
+        const DWORD drives=GetLogicalDrives();
+        for(int i=25;drives&&i>=0;i--){
+            if(drives&(1u<<i))continue;
+            std::wstring absent=L"Z:\\VIRGIL.exe";
+            absent[0]=wchar_t(L'A'+i);
+            if(knownHelper(absent,expected))return fail("Unavailable helper drive");
+            break;
+        }
+        const auto invalid=dir/L"Invalid"/L"VIRGIL.exe";
+        fs::create_directories(invalid);
+        if(knownHelper(invalid,expected))return fail("Directory instead of helper");
+        fs::remove(invalid);
+        std::ofstream(invalid,std::ios::binary).close();
+        if(knownHelper(invalid,expected))return fail("Empty menu helper");
+        fs::resize_file(invalid,1024*1024+1);
+        if(knownHelper(invalid,expected))return fail("Oversized menu helper");
+        auto publish=[&]{return updateTool(h,5,old.native(),target.c_str(),RegSetValueExW);};
+        if(updateTool(h,8,old.native(),target.c_str(),RegSetValueExW)!=ToolEdit::failed||
+           updateTool(h,5,target.native(),old.c_str(),RegSetValueExW)!=ToolEdit::changed||!tool(old))
+            return fail("Missing slot or changed file before publication");
+        if(RegDeleteKeyValueW(h,row(5).c_str(),L"Name")||publish()!=ToolEdit::failed||
+           !legacy.tool(5,L"virgil",old.c_str(),L"2")||publish()!=ToolEdit::changed||
+           current.installMenu()!=Menu::conflict||!legacy.tool(5,L"VIRGIL",old.c_str(),L"2")||
+           current.restoreMenu())return fail("Unreadable or renamed tool");
+        for(auto slot:{L"",L"10",L"/",L"8",L"5"}){
+            if(!legacy.write(priorMenuKey,L"Slot",slot))return fail("Incomplete menu backup fixture");
+            if(current.restoreMenu()||!tool(old)||missingKey(h,priorMenuKey))return fail("Incomplete menu backup");
+        }
+        if(current.installMenu()!=Menu::conflict||!legacy.write(priorMenuKey,L"FileName",L"")||
+           current.remove()||!legacy.write(priorMenuKey,L"FileName",target.c_str())||
+           current.installMenu()!=Menu::conflict||!legacy.write(priorMenuKey,L"Slot",L"4")||
+           current.installMenu()!=Menu::conflict||!tool(old)||RegDeleteKeyW(h,priorMenuKey))
+            return fail("Do not replace an incomplete prior backup");
+        if(!legacy.tool(1,L"VIRGIL",target.c_str(),L"2")||current.installMenu()!=Menu::conflict||!tool(old)||
+           !legacy.tool(1,L"Other",L"C:\\other.exe",L"2")||!legacy.tool(5,L"VIRGIL",old.c_str(),L"1")||
+           current.installMenu()!=Menu::conflict||!legacy.tool(5,L"VIRGIL",old.c_str(),L"2"))
+            return fail("Ambiguous or custom launch command");
+        current.write=TestProfile::failWrite;
+        for(int i=0;i<3;i++){
+            TestProfile::writesBeforeFault=i;
+            if(current.installMenu()!=Menu::conflict||!tool(old)||!missingKey(h,priorMenuKey))
+                return fail("Menu backup or publication failure");
+        }
+        current.write=RegSetValueExW;
+        if(!current.own(Profile::addedMenu))return fail("Legacy menu ownership");
+        auto upgrade=current.install(true);
+        if(upgrade.menu!=Menu::updated||!upgrade.complete()||!tool(target)||
+           !current.install(true).complete()||!tool(target)||!entry.read(h,row(0))||!entry.empty()||
+           !entry.read(h,row(1))||entry.name!=L"Other"||!matches(old,"abc"))
+            return fail("Upgrade legacy menu without duplicate");
+        MenuChange saved;
+        auto backupIntact=[&]{
+            return current.priorMenu(saved)&&saved.slot==5&&saved.previous==old.native();
+        };
+        current.write=TestProfile::failWrite;
+        TestProfile::writesBeforeFault=0;
+        if(current.remove()||!tool(target)||!backupIntact()||current.flags()!=Profile::addedMenu)
+            return fail("Keep old path after denied menu restore");
+        current.write=RegSetValueExW;
+        if(RegDeleteKeyValueW(h,row(5).c_str(),L"Params")||current.remove()||!backupIntact()||
+           !legacy.tool(5,L"VIRGIL",old.c_str(),L"2"))return fail("Keep old path after unreadable menu");
+        current.write=TestProfile::failWrite;
+        TestProfile::writesBeforeFault=0;
+        if(current.installMenu()!=Menu::conflict||!tool(old)||!backupIntact())
+            return fail("Failed repair must retain existing backup");
+        current.write=RegSetValueExW;
+        if(current.installMenu()!=Menu::updated||!tool(target)||!backupIntact()||!current.remove()||
+           !tool(old)||!missingKey(h,priorMenuKey)||!matches(old,"abc"))
+            return fail("Restore legacy tool after repair");
+        const auto child=std::wstring(priorMenuKey)+L"\\Keep";
+        if(current.installMenu()!=Menu::updated||!legacy.write(child,L"Test",L"1")||
+           current.remove()||!tool(old)||!backupIntact()||RegDeleteKeyW(h,child.c_str())||
+           current.installMenu()!=Menu::updated||!tool(target))return fail("Retry after backup cleanup failure");
+        current.previousHelper=nullptr;
+        if(current.remove()||!tool(target)||!backupIntact())return fail("Portable setup cannot restore managed menu");
+        current.previousHelper=&expected;
+        if(!legacy.tool(5,L"VIRGIL",target.c_str(),L"1"))
+            return fail("Change launch preference after upgrade");
+        if(!current.remove()||!missingKey(h,priorMenuKey)||!entry.read(h,row(5))||
+           entry.params!=L"1"||entry.file!=target.native()||
+           !legacy.tool(5,L"VIRGIL",old.c_str(),L"2")||current.installMenu()!=Menu::updated)
+            return fail("Preserve customized launch preference");
+        std::ofstream(old,std::ios::binary)<<"xyz";
+        if(!current.remove()||!entry.read(h,row(5))||!entry.empty()||!matches(old,"xyz"))
+            return fail("Do not reactivate replaced executable");
+    }
+    {
         TestProfile altered;
         auto h=altered.root;
         Profile current{h,dir/L"Moved",paths.helper(),"MIDI"};
@@ -111,10 +226,11 @@ inline int setupTests(){
            current.install(true).complete()||!save(h,true))return fail("Unknown Auto FL value");
         if(!altered.tool(0,L"VIRGIL",paths.helper().c_str(),L"0")||
            !altered.tool(1,L"VIRGIL",L"C:\\Custom\\VIRGIL.exe",L"2")||
-           RegDeleteKeyW(h,row(2).c_str())||RegDeleteKeyW(h,inputKey))
+           RegDeleteKeyW(h,row(2).c_str())||RegDeleteKeyValueW(h,row(3).c_str(),L"Name")||RegDeleteKeyW(h,inputKey))
             return fail("Edited setup fixture");
         current.settings.clear();
-        current.remove();
+        if(current.remove()||!altered.write(row(3),L"Name",L"")||!current.remove())
+            return fail("Retry unreadable slot on ordinary removal");
         if(!entry.read(h,row(0))||entry.params!=L"0"||!entry.read(h,row(1))||
            entry.file!=L"C:\\Custom\\VIRGIL.exe"||!automatic(h))return fail("Edited menu preserved");
         current.settings=dir/L"Occupied";

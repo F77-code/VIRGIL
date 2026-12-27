@@ -144,6 +144,7 @@ int setup(std::wstring_view command){
     Registration registration{paths,remove};
     if(!registration.read())return explain(conflict);
     auto profile=localProfile(paths.helper());
+    profile.previousHelper=&helper090;
     if(remove){
         if(!dialog(L"Remove VIRGIL?",L"Remove the installed VST3, waveform tool and this user's VIRGIL setup. "
                    L"Restore previous binaries if available. Projects and audio files are kept.",L"Remove",true))return cancelled;
@@ -171,7 +172,12 @@ int setup(std::wstring_view command){
         return partial;
     }
     if(remove){
-        profile.remove();
+        if(!profile.remove()){
+            dialog(L"VIRGIL files removed. Check the waveform menu",
+                L"Setup could not finish restoring External tools. Check the VIRGIL entry in F10 > File > External tools "
+                L"before using it. Any saved menu backup was kept.",nullptr,true);
+            return partial;
+        }
         dialog(L"VIRGIL removed",L"Projects, renders and third-party plugins were left in place.");
         return success;
     }

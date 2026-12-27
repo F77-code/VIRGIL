@@ -147,7 +147,7 @@ public:
     }
     // The helper may wait. FL's audio and UI threads must never wait for it.
     static Result insert(DWORD host,std::wstring_view path,WindowsMidiOutput& wire,
-                         PreparePorts prepare=nullptr,int retries=160){
+                         PreparePorts prepare=nullptr,int retries=160,decltype(&Sleep) wait=Sleep){
         if(!host||host>0x0fffffff||!supported(path))return Result::invalid;
         const auto attributes=GetFileAttributesW(std::wstring(path).c_str());
         if(attributes==INVALID_FILE_ATTRIBUTES||(attributes&FILE_ATTRIBUTE_DIRECTORY))return Result::invalid;
@@ -161,10 +161,21 @@ public:
         const DWORD token=(GetTickCount()^GetCurrentProcessId())&0x0fffffff;
         if(!ticket.start(host,token)||!wire.send({Action::insert,token},host))
             return Result::missing;
+        // FL may attach its input after WinMM accepts the first packet. Reuse
+        // the ticket so the controller handles the request at most once.
+        constexpr int repeatAt[]{10,20,40,80,120}; // 0.5, 1, 2, 4 and 6 seconds
+        auto next=std::begin(repeatAt);
         for(int i=0;i<retries;++i){
-            Sleep(50);
+            wait(50);
             const auto result=send(host,path);
             if(result!=Result::missing)return result;
+            if(next!=std::end(repeatAt)&&i+1==*next&&i+1<retries){
+                ++next;
+                // Once the plugin exists, only wait for its receiver. A failed
+                // resend must not cancel an earlier packet still in flight.
+                if(Marker(L"Active",host).first)wire.send({Action::insert,token},host);
+                else next=std::end(repeatAt);
+            }
         }
         return Result::timeout;
     }

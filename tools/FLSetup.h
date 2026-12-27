@@ -39,8 +39,13 @@ inline Profile localProfile(const fs::path& exe){
     return {HKEY_CURRENT_USER,settingsFolder(HKEY_CURRENT_USER,knownFolder(FOLDERID_Documents)),exe,controller(nullptr)};
 }
 inline std::wstring describe(const Report& result){
-    std::wstring text=result.menu?L"Waveform menu ready. Right-click the waveform and choose VIRGIL.\n":
-        L"Check F10 > File > External tools. Set VIRGIL.exe to Launch with file.\n";
+    std::wstring text;
+    if(result.menu==Menu::updated)text=L"Waveform menu updated from VIRGIL 0.9.0. The previous copy was kept.\n";
+    else if(result.menuReady())text=L"Waveform menu ready. Right-click the waveform and choose VIRGIL.\n";
+    else{
+        if(result.menu==Menu::conflict)text=L"Existing VIRGIL entry or duplicate in External tools left unchanged.\n";
+        text+=L"In F10 > File > External tools, use one VIRGIL entry with Launch with file:\n"+result.helper.native()+L"\n";
+    }
     text+=result.script?L"VIRGIL Transport script installed.\n":
         L"Check your FL user data folder or existing MIDI script.\n";
     if(!result.ports)text+=L"Windows MIDI Services loopback unavailable. Use local playback or start the song from FL.\n";
